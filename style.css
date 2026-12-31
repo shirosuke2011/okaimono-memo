@@ -98,6 +98,9 @@ mark{color:inherit;background:linear-gradient(#0000 52%,var(--coral) 52% 94%,#00
 @media (prefers-reduced-motion:reduce){.wait::before{animation-duration:4s}}
 .sticky{position:sticky;bottom:calc(var(--bar) + 8px + env(safe-area-inset-bottom));box-shadow:0 0 0 6px var(--paper)}
 dialog{width:min(640px,100%);max-width:100%;max-height:92dvh;margin:auto auto 0;border:0;border-radius:24px 24px 0 0;background:var(--paper);color:inherit;padding:22px 18px calc(20px + env(safe-area-inset-bottom));overflow:auto}
+/* 開いている間は後ろの画面を固定する。固定しないと、iPhoneで指の動きが後ろに移り、この画面が動かなくなる */
+html:has(dialog[open]),html:has(dialog[open]) body{overflow:hidden}
+dialog{overscroll-behavior:contain}
 dialog::backdrop{background:color-mix(in srgb,var(--navy) 60%,#0000)}
 dialog h2:focus{outline:none}
 #toast{position:fixed;z-index:3;left:12px;right:12px;bottom:calc(var(--bar) + 8px + env(safe-area-inset-bottom));max-width:616px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--navy);color:#fff;border-radius:16px;padding:8px 18px;min-height:56px}
