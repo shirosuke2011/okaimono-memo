@@ -1,5 +1,5 @@
 import * as S from './store.js';
-import { reminders, toIcs } from './calendar.js';
+import { reminders, toIcs, holiday } from './calendar.js';
 import { bouquet, flower, flowerName } from './flowers.js';
 import { readAd, readReceipt, AiError } from './ai.js';
 
@@ -664,11 +664,12 @@ function viewCalendar() {
   calDay ||= S.today(); calMonth ||= calDay.slice(0, 7);
   const [y, m] = calMonth.split('-').map(Number), pad = n => String(n).padStart(2, '0');
   const move = n => { const d = new Date(y, m - 1 + n, 1); calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; calDay = S.today().startsWith(calMonth) ? S.today() : `${calMonth}-01`; render(); };
-  const detail = h('div'), cells = [];
+  const detail = h('div'), cells = [], off = [];
   for (let n = 1; n <= new Date(y, m, 0).getDate(); n++) {
-    const d = `${calMonth}-${pad(n)}`, x = onDay(d), got = x.receipts.length + x.bought.length;
-    const label = [jpDay(d), d === S.today() && '今日', x.sales.length && `売り出し${x.sales.length}つ`, x.receipts.length && `レシート${x.receipts.length}枚`, x.bought.length && `買ったもの${x.bought.length}つ`].filter(Boolean).join('、');
-    const cell = h('button', { className: d === S.today() ? 'today' : '', ariaLabel: label, onclick: () => {
+    const d = `${calMonth}-${pad(n)}`, x = onDay(d), rest = holiday(d), week = new Date(y, m - 1, n).getDay(), got = x.receipts.length + x.bought.length;
+    if (rest) off.push(`${n}日 ${rest}`);
+    const label = [jpDay(d), rest, d === S.today() && '今日', x.sales.length && `売り出し${x.sales.length}つ`, x.receipts.length && `レシート${x.receipts.length}枚`, x.bought.length && `買ったもの${x.bought.length}つ`].filter(Boolean).join('、');
+    const cell = h('button', { className: [d === S.today() && 'today', rest || week === 0 ? 'sun' : week === 6 && 'sat'].filter(Boolean).join(' '), ariaLabel: label, onclick: () => {
       calDay = d; show();
       // 下に出る内容が隠れていたら、見えるところまで動かす
       const hidden = detail.getBoundingClientRect().top - (innerHeight - 300);
@@ -681,7 +682,7 @@ function viewCalendar() {
   const show = () => {
     cells.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.day === calDay)));
     const x = onDay(calDay);
-    detail.replaceChildren(h('h2', {}, jpDay(calDay)), ...[
+    detail.replaceChildren(h('h2', {}, jpDay(calDay), holiday(calDay) && h('span', { className: 'rest' }, holiday(calDay))), ...[
       x.sales.length && [h('h3', {}, '売り出し'), h('ul', {}, x.sales.map(itemRow))],
       x.receipts.length && [h('h3', {}, 'レシート'), h('ul', {}, x.receipts.map(r => {
         const names = S.data.history.filter(p => p.receipt === r.id).map(p => p.name);
@@ -695,7 +696,8 @@ function viewCalendar() {
   const undated = S.data.items.filter(i => !i.from && !i.until).length;
   return [viewSwitch(),
     h('div', { className: 'month' }, h('button', { ariaLabel: '前の月', onclick: () => move(-1) }, '‹'), h('h2', { role: 'status' }, `${y}年${m}月`), h('button', { ariaLabel: '次の月', onclick: () => move(1) }, '›')),
-    h('div', { className: 'cal' }, [...'日月火水木金土'].map(w => h('b', { ariaHidden: 'true' }, w)), Array.from({ length: new Date(y, m - 1, 1).getDay() }, () => h('span')), cells),
+    h('div', { className: 'cal' }, [...'日月火水木金土'].map((w, n) => h('b', { ariaHidden: 'true', className: n === 0 ? 'sun' : n === 6 ? 'sat' : '' }, w)), Array.from({ length: new Date(y, m - 1, 1).getDay() }, () => h('span')), cells),
+    off.length ? h('p', { className: 'off' }, off.join('　')) : '',
     h('p', { className: 'legend' }, h('span', {}, h('i', { className: 'sale' }), '売り出し'), h('span', {}, h('i', { className: 'got' }), '買った日')),
     detail,
     undated ? h('p', { className: 'sub' }, `売り出し日のない買うものが${undated}つあります。「リスト」で見られます。`) : '',

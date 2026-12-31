@@ -1,4 +1,4 @@
-// 売り出し日のお知らせを、iPhoneのカレンダーに入れるファイル（.ics）にする
+// 祝日の計算と、売り出し日のお知らせを、iPhoneのカレンダーに入れるファイル（.ics）にする
 import { today, hours } from './store.js';
 
 const esc = s => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
@@ -50,4 +50,26 @@ export function toIcs(list) {
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, r.lead ? `TRIGGER:-PT${r.lead}M` : 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT');
   }
   return [...lines, 'END:VCALENDAR', ''].map(fold).join('\r\n');
+}
+
+const FIXED = { '1-1': '元日', '2-11': '建国記念の日', '2-23': '天皇誕生日', '4-29': '昭和の日', '5-3': '憲法記念日', '5-4': 'みどりの日', '5-5': 'こどもの日', '8-11': '山の日', '11-3': '文化の日', '11-23': '勤労感謝の日' };
+const MONDAYS = { '1-2': '成人の日', '7-3': '海の日', '9-3': '敬老の日', '10-2': 'スポーツの日' };
+/** 振替休日などを除いた祝日。春分・秋分は計算で出した日（正式には前の年の2月に発表される） */
+function baseHoliday(t) {
+  const y = t.getFullYear(), m = t.getMonth() + 1, d = t.getDate(), n = y - 1980;
+  if (FIXED[`${m}-${d}`]) return FIXED[`${m}-${d}`];
+  if (t.getDay() === 1 && MONDAYS[`${m}-${Math.ceil(d / 7)}`]) return MONDAYS[`${m}-${Math.ceil(d / 7)}`];
+  if (m === 3 && d === Math.floor(20.8431 + 0.242194 * n - Math.floor(n / 4))) return '春分の日';
+  if (m === 9 && d === Math.floor(23.2488 + 0.242194 * n - Math.floor(n / 4))) return '秋分の日';
+  return '';
+}
+/** 日付（例 2027-01-01）の祝日の名前。祝日でなければ空。今の決まりになった2022年より前は出さない */
+export function holiday(date) {
+  const [y, m, d] = date.split('-').map(Number), at = n => new Date(y, m - 1, d + n);
+  if (y < 2022) return '';
+  const own = baseHoliday(at(0));
+  if (own) return own;
+  // 日曜と重なった祝日は、そのあとの最初の祝日でない日に振り替える
+  for (let n = -1; baseHoliday(at(n)); n--) if (at(n).getDay() === 0) return '振替休日';
+  return baseHoliday(at(-1)) && baseHoliday(at(1)) ? '国民の休日' : '';
 }

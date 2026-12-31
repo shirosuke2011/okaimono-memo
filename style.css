@@ -174,3 +174,9 @@ body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 .goods strong{display:block}
 .time{margin-bottom:8px}
 .time .clear{border:0;background:none;padding:0 4px;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+/* カレンダーの土日祝日。選んだ日のコーラルの上でも読める濃さにする */
+.cal .sun,.off,.rest{color:#a81c2c}
+.cal .sat{color:#174a99}
+.cal .sun,.cal .sat{font-weight:700}
+.off{margin:8px 4px 0;font-size:.84rem;font-weight:700}
+.rest{display:inline-block;margin-left:10px;font-size:.9rem}
