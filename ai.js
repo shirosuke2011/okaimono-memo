@@ -109,16 +109,17 @@ const RECEIPT = {
     date: str('買った日 YYYY-MM-DD。読めなければ空文字'),
     total: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '支払いの合計（円）。お預かりやお釣りではない' },
     items: {
-      type: 'array', description: '買った商品。レジ袋・値引き・ポイント・小計・税の行は入れない',
+      type: 'array', description: '買った商品。レジ袋・値引き・ポイント・小計・税の行は入れない。同じ商品が同じ値段で何行にも分かれていたら、1つにまとめてqtyを合わせた数にする',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['name', 'reading', 'detail', 'price', 'tax'],
+        required: ['name', 'reading', 'detail', 'qty', 'price', 'tax'],
         properties: {
           name: str('ふだんの呼び方の短い商品名。例: しょうゆ、豚こま切れ肉。略されていて分からなければ印字のまま'),
           reading: str('nameの読みをひらがなで。分からなければ空文字'),
-          detail: str('レシートに印字された商品名そのまま。2個以上なら最後に「×個数」'),
-          price: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '印字された1個あたりの円。その商品への値引きがあれば引いた後' },
-          tax: tax('priceに書いた値段が税込か税抜か。小計に消費税を足して合計にしているレシート（外税）なら税抜、内税・税込と印字されていれば税込。計算しなおさず、判断できなければ不明'),
+          detail: str('レシートに印字された商品名そのまま。個数は入れない'),
+          qty: { type: 'integer', description: '買った個数。「2コ×単198」「2点」「@198×2」などの印字から読む。個数の印字がなければ1。グラムなどの量り売りも1' },
+          price: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '1個あたりの円。qtyが2以上のとき、行の右端の金額は全部の個数の合計なので、そのまま入れず、印字された単価を入れる。単価の印字がないときや、値引き・まとめ値引きがあるときは、値引き後の合計をqtyで割って四捨五入する' },
+          tax: tax('priceに書いた値段が税込か税抜か。小計に消費税を足して合計にしているレシート（外税）なら税抜、内税・税込と印字されていれば税込。税の分は計算しなおさず、判断できなければ不明'),
         },
       },
     },

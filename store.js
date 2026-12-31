@@ -19,12 +19,14 @@ export const toPrice = v => {
 };
 /** 値段の税: in=税込み、ex=税抜き、空=分からない（前からある記録もここ） */
 const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r.tax : '';
+/** 買った個数。書いていない・おかしな数は1個とみなす（前からある記録もここ） */
+const qtyOf = v => Number.isInteger(v) && v >= 1 && v <= 99 ? v : 1;
 /** タイムセールの時間帯。例: 16:00〜18:00 */
 export const hours = r => r.start || r.end ? `${r.start}〜${r.end}` : '';
-/** start・end=売り出しの時刻（売り出し日の毎日に共通）。photo=元のチラシの写真、pic=自分で付けた商品の写真 */
+/** start・end=売り出しの時刻（売り出し日の毎日に共通）。price=1個の値段、qty=買った個数。photo=元のチラシの写真、pic=自分で付けた商品の写真 */
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
-  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
+  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), qty: qtyOf(r.qty), from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
   photo: text(r.photo), pic: text(r.pic), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
