@@ -14,10 +14,10 @@ button,input{font:inherit;color:inherit}
 button{cursor:pointer;touch-action:manipulation;min-height:48px}
 button:active{opacity:.75}
 :focus-visible{outline:3px solid var(--navy);outline-offset:2px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--navy);color:#fff;padding:calc(16px + env(safe-area-inset-top)) max(18px,calc(50% - 302px)) 20px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--navy);color:#fff;padding:calc(8px + env(safe-area-inset-top)) max(18px,calc(50% - 302px)) 10px}
 header :focus-visible{outline-color:var(--coral)}
-h1{font:700 min(1.6rem,8.5vw)/1.3 var(--round);margin:0}
-#today{margin:0;font-size:.84rem;color:color-mix(in srgb,var(--navy) 18%,#fff)}
+h1{font:700 min(1.6rem,8.5vw)/1.25 var(--round);margin:0}
+#today{margin:0;font-size:.84rem;line-height:1.3;color:color-mix(in srgb,var(--navy) 18%,#fff)}
 #count{display:inline-block;background:var(--coral);color:var(--navy);font-size:.9rem;line-height:1.7;border-radius:99px;padding:0 .7em;margin-left:.5em;vertical-align:.2em}
 h2{font:700 1.12rem/1.45 var(--round);margin:0 0 .5rem;overflow-wrap:anywhere}
 main{flex:1;background:var(--paper);padding:18px max(18px,calc(50% - 302px)) calc(var(--bar) + 38px + env(safe-area-inset-bottom))}
@@ -161,10 +161,16 @@ h3{font-size:.9rem;margin:0 0 6px;color:var(--soft)}
 /* 今月の花。文字とボタンの後ろに置き、押す操作のじゃまをしない */
 header{position:relative;overflow:hidden}
 header>*{position:relative}
-#bloom{position:absolute;right:0;bottom:-6px;width:190px;pointer-events:none}
+#bloom{position:absolute;right:0;bottom:-6px;width:136px;pointer-events:none}
 #bloom svg{display:block;width:100%}
 header .plain{background:var(--navy)}
-#season{display:none;margin:4px 0 0;font-size:min(.8rem,19px);color:color-mix(in srgb,var(--coral) 75%,#fff)}
+#season{display:none;margin:0;line-height:1.35;font-size:min(.8rem,19px);color:color-mix(in srgb,var(--coral) 75%,#fff)}
 body[data-tab=list] #season{display:block}
-body[data-tab=list] header{align-items:flex-start;min-height:calc(158px + env(safe-area-inset-top))}
-body:not([data-tab=list]) #bloom{width:120px;bottom:-14px;opacity:.55}
+body[data-tab=list] header{align-items:flex-start}
+body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
+/* タイムセールの時刻 */
+.hours{display:inline-block;white-space:nowrap;font-weight:800;font-size:.95rem;font-variant-numeric:tabular-nums;border:2px solid var(--red);color:var(--red);border-radius:8px;padding:0 7px;margin:3px 0}
+.goods .hours{margin-left:8px}
+.goods strong{display:block}
+.time{margin-bottom:8px}
+.time .clear{border:0;background:none;padding:0 4px;font-weight:700;text-decoration:underline;text-underline-offset:4px}

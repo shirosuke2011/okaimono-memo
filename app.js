@@ -55,7 +55,7 @@ function decorate() {
   const [, m, d] = S.today().split('-').map(Number);
   document.body.dataset.tab = tab;
   if (bloomed !== m) { $('#bloom').innerHTML = bouquet(m); bloomed = m; }
-  $('#season').textContent = m === 1 && d <= 3 ? 'あけましておめでとうございます' : `今月の花　${flowerName(m)}`;
+  $('#season').textContent = m === 1 && d <= 3 ? '新年おめでとうございます' : `今月の花　${flowerName(m)}`;
 }
 function go(t) { tab = t; calendar = false; render(); scrollTo(0, 0); }
 
@@ -173,6 +173,17 @@ function photoButton(r, label = '元の広告を見る', alt = '元の広告の�
 }
 
 // ---------- 買うもの ----------
+/** タイムセールの時刻の欄。空のままでもよい */
+function hoursField(start = '', end = '') {
+  const a = h('input', { type: 'time', value: start }), b = h('input', { type: 'time', value: end });
+  const ok = () => !(a.value && b.value && a.value >= b.value) || (alert('「何時から」が「何時まで」より後か、同じ時刻になっています。'), false);
+  const clear = h('button', { type: 'button', className: 'clear', onclick: () => { a.value = b.value = ''; show(); } }, '時刻を消す');
+  const show = () => clear.hidden = !a.value && !b.value;
+  for (const x of [a, b]) for (const e of ['input', 'change']) x.addEventListener(e, show);
+  show();
+  return { ok, get values() { return { start: a.value.slice(0, 5), end: b.value.slice(0, 5) }; },
+    el: h('div', { className: 'time' }, h('div', { className: 'two' }, h('label', {}, '何時から', a), h('label', {}, '何時まで', b)), clear, h('p', { className: 'sub' }, 'タイムセールのときだけ入れてください。')) };
+}
 function dateBadge({ from, until }) {
   if (!from && !until) return '';
   const s = from ? S.daysUntil(from) : -1, n = until ? S.daysUntil(until) : 99;
@@ -230,7 +241,7 @@ function itemRow(i) {
     h('button', { className: 'body', onclick: () => editItem(i) },
       i.pic && thumb(i.pic), h('span', { className: 'name' }, i.name),
       i.detail && h('span', { className: 'sub' }, i.detail),
-      (i.price !== null || i.from || i.until) && h('span', { className: 'deal' }, i.price !== null && priceTag(i.price, i.tax), dateBadge(i)),
+      (i.price !== null || i.from || i.until || S.hours(i)) && h('span', { className: 'deal' }, i.price !== null && priceTag(i.price, i.tax), dateBadge(i), S.hours(i) && h('span', { className: 'hours' }, S.hours(i))),
       i.store && h('span', { className: 'sub' }, i.store),
       last && h('span', { className: 'last' }, `前回 ${jpDate(last.date)}：${[last.store || 'お店の記録なし', yen(last.price, last.tax)].filter(Boolean).join(' ')}`,
         S.norm(last.name) !== S.norm(i.name) && h('span', { className: 'sub' }, `（${last.name}）`))),
@@ -241,7 +252,7 @@ function buySheet(i) {
   const date = h('input', { type: 'date', value: S.today(), max: S.today() });
   sheet(h('h2', {}, i.name), store.el, price.el, h('label', {}, '買った日', date),
     h('button', { className: 'big main', onclick: () => {
-      const rec = S.clean({ ...i, id: '', from: '', until: '', period: '', store: store.input.value, ...price.values, date: date.value || S.today(), created: Date.now() });
+      const rec = S.clean({ ...i, id: '', from: '', until: '', start: '', end: '', period: '', store: store.input.value, ...price.values, date: date.value || S.today(), created: Date.now() });
       const pos = S.data.items.indexOf(i);
       S.data.items.splice(pos, 1); S.data.history.push(rec);
       const undo = () => { S.data.history = S.data.history.filter(x => x !== rec); S.data.items.splice(pos, 0, i); };
@@ -253,13 +264,26 @@ function buySheet(i) {
 const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** iPhoneはアプリを閉じている間に通知を出せないので、カレンダーの予定として知らせる */
 function remindSheet(items) {
-  const list = reminders(items);
-  if (!list.length) return;
+  const all = reminders(items).length;
+  if (!all) return;
+  const timed = reminders(items).some(r => r.start);
+  let lead = timed && reminders(items, 30).length === all ? 30 : 0, list = [];
+  const goods = h('ul', { className: 'goods' }), note = h('p', { className: 'danger', role: 'status' });
+  const add = h('button', { className: 'big main', onclick: () => { openCalendar(toIcs(list)); closeSheet(); } }, 'カレンダーに入れる');
+  const btns = [[0, '始まるとき'], [30, '30分前'], [60, '1時間前']].map(([v, label]) => [v, h('button', { type: 'button', onclick: () => { lead = v; fill(); } }, label)]);
+  const fill = () => {
+    list = reminders(items, lead);
+    for (const [v, b] of btns) b.setAttribute('aria-pressed', String(v === lead));
+    goods.replaceChildren(...list.map(r => h('li', {}, h('span', {}, `${jpDay(r.date)} ${r.kind}`, S.hours(r) && h('span', { className: 'hours' }, S.hours(r)),
+      h('span', { className: 'sub' }, [r.store, r.items.map(i => i.name).join('、')].filter(Boolean).join('：')), h('strong', {}, `${r.ring}にお知らせ`)))));
+    note.hidden = list.length === all; note.textContent = list.length ? 'お知らせの時刻が過ぎたものは入りません。' : 'この時刻はもう過ぎています。ほかの時刻を選んでください。';
+    add.disabled = !list.length;
+  };
+  fill();
   sheet(h('h2', {}, '売り出し日にお知らせしますか？'),
-    h('p', {}, 'iPhoneのカレンダーに予定を入れます。その日の朝9時に知らせます。次の画面で「追加」を押してください。'),
-    h('ul', { className: 'goods' }, list.map(r => h('li', {}, h('span', {}, `${jpDay(r.date)} ${r.kind}`, h('span', { className: 'sub' }, [r.store, r.items.map(i => i.name).join('、')].filter(Boolean).join('：')))))),
-    h('button', { className: 'big main', onclick: () => { openCalendar(toIcs(list)); closeSheet(); } }, 'カレンダーに入れる'),
-    h('p', { className: 'sub' }, '後で日付を直したり買い終わったりしても、カレンダーの予定は変わりません。いらない予定はカレンダーで消してください。'), closeButton('入れない'));
+    h('p', {}, `iPhoneのカレンダーに予定を入れます。${timed ? '' : 'その日の朝9時に知らせます。'}次の画面で「追加」を押してください。`),
+    timed && [h('h3', {}, 'いつ知らせますか？'), h('div', { className: 'chips' }, btns.map(x => x[1]))].flat(), goods, note, add,
+    h('p', { className: 'sub' }, '後で日付や時刻を直したり買い終わったりしても、カレンダーの予定は変わりません。いらない予定はカレンダーで消してください。'), closeButton('入れない'));
 }
 function openCalendar(ics) {
   const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
@@ -284,22 +308,22 @@ function newItem(value) {
     } }, '買うものに入れる'), closeButton());
 }
 function editItem(i) {
-  const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceField('値段（円）', i.price, i.tax) }, when = periodField(i.from, i.until);
+  const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceField('値段（円）', i.price, i.tax) }, when = periodField(i.from, i.until), time = hoursField(i.start, i.end);
   const store = storeField(i.store), pic = picField(i.pic);
   sheet(h('h2', {}, i.name), pic.el, i.photo && h('p', { className: 'sub' }, `${jpDay(dayOf(i.created))}に入れた広告` + (i.period ? `。広告の表記「${i.period}」` : '')), adButton(i),
-    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), store.el, f.price.el, when.el,
+    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), store.el, f.price.el, when.el, time.el,
     h('button', { className: 'big main', onclick: async e => {
       const b = e.currentTarget;
       if (!f.name.value.trim()) return f.name.focus();
-      if (!when.ok()) return;
+      if (!when.ok() || !time.ok()) return;
       b.disabled = true;
       const id = await pic.store();
       if (id === null) return void (b.disabled = false);
       const before = { ...i };
-      Object.assign(i, S.clean({ ...i, pic: id, name: f.name.value, reading: f.name.value.trim() === i.name ? i.reading : '', detail: f.detail.value, ...f.price.values, from: when.a.value, until: when.b.value, store: store.input.value }));
+      Object.assign(i, S.clean({ ...i, pic: id, name: f.name.value, reading: f.name.value.trim() === i.name ? i.reading : '', detail: f.detail.value, ...f.price.values, from: when.a.value, until: when.b.value, ...time.values, store: store.input.value }));
       if (!persist()) { Object.assign(i, before); b.disabled = false; return; }
       closeSheet(); render(); toast('直しました');
-      if (i.from !== before.from || i.until !== before.until) remindSheet([i]);
+      if (['from', 'until', 'start', 'end'].some(k => i[k] !== before[k])) remindSheet([i]);
     } }, 'これでよい'),
     reminders([i]).length && h('button', { className: 'big', onclick: () => remindSheet([i]) }, 'カレンダーにお知らせを入れる'),
     h('button', { className: 'big danger', onclick: () => confirmRemoveItem(i) }, 'リストから消す'), closeButton());
@@ -310,7 +334,7 @@ function confirmRemoveItem(i) {
   const stop = () => h('button', { className: 'big main', onclick: () => { d.replaceChildren(...back); d.scrollTop = top; } }, '消さずにもどる');
   const go = (label, onclick) => h('button', { className: 'big danger', onclick }, label);
   const target = () => h('div', { className: 'target' }, h('strong', {}, i.name), i.detail && h('span', {}, i.detail), h('span', {}, i.store || 'お店の記録なし'),
-    i.price !== null && h('span', {}, yen(i.price, i.tax)), (i.from || i.until) && h('span', {}, period(i.from, i.until)));
+    i.price !== null && h('span', {}, yen(i.price, i.tax)), (i.from || i.until) && h('span', {}, period(i.from, i.until)), S.hours(i) && h('span', {}, S.hours(i)));
   // 続けて押しても消えないよう、進むボタンの位置を1回目と2回目で入れかえ、2回目は出てすぐには押せなくする
   const last = go('この商品を消す', () => remove('items', i));
   sheet(h('h2', {}, 'この商品をリストから消しますか？'), h('p', { className: 'sub' }, '確認 1回目（全部で2回）'), target(), stop(),
@@ -514,16 +538,16 @@ function viewScan() {
       my.more ? h('p', { className: 'sub' }, '商品が多いので一部だけ出しています。ほかの商品は、近くで大きく撮りなおしてください。') : '',
       btn, h('p'), cancel].flat();
   }
-  const name = h('input', { placeholder: '例：しょうゆ', maxLength: 100 }), price = priceField('値段（円）', null), when = periodField('', ''), store = storeField('');
+  const name = h('input', { placeholder: '例：しょうゆ', maxLength: 100 }), price = priceField('値段（円）', null), when = periodField('', ''), time = hoursField(), store = storeField('');
   return [shot, my.msg ? h('p', { role: 'alert' }, my.msg) : '',
     my.retry ? h('button', { className: 'big', onclick: () => runAi(my) }, 'もう一度読み取る') : '',
     h('h2', {}, '自分で書いて入れる'),
-    h('label', {}, 'ほしいもの', name), store.el, price.el, when.el,
+    h('label', {}, 'ほしいもの', name), store.el, price.el, when.el, time.el,
     h('button', { className: 'big main', onclick: e => {
       if (!name.value.trim()) return name.focus();
-      if (!when.ok()) return;
+      if (!when.ok() || !time.ok()) return;
       e.currentTarget.disabled = true;
-      addFromScan([{ name: name.value, store: store.input.value, ...price.values, from: when.a.value, until: when.b.value }]);
+      addFromScan([{ name: name.value, store: store.input.value, ...price.values, from: when.a.value, until: when.b.value, ...time.values }]);
     } }, '写真といっしょに入れる'), cancel];
 }
 

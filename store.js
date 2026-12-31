@@ -11,6 +11,7 @@ export const daysUntil = ymd => Math.round((Date.parse(ymd) - Date.parse(today()
 
 const text = (v, max = 200) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const ymd = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : '';
+const hm = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '';
 export const toPrice = v => {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(String(v).normalize('NFKC').replace(/[,円¥\s]/g, ''));
@@ -18,10 +19,12 @@ export const toPrice = v => {
 };
 /** 値段の税: in=税込み、ex=税抜き、空=分からない（前からある記録もここ） */
 const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r.tax : '';
-/** photo=元のチラシの写真、pic=自分で付けた商品の写真 */
+/** タイムセールの時間帯。例: 16:00〜18:00 */
+export const hours = r => r.start || r.end ? `${r.start}〜${r.end}` : '';
+/** start・end=売り出しの時刻（売り出し日の毎日に共通）。photo=元のチラシの写真、pic=自分で付けた商品の写真 */
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
-  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
+  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
   photo: text(r.photo), pic: text(r.pic), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
