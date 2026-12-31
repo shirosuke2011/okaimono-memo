@@ -16,9 +16,11 @@ export const toPrice = v => {
   const n = Number(String(v).normalize('NFKC').replace(/[,円¥\s]/g, ''));
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 };
+/** 値段の税: in=税込み、ex=税抜き、空=分からない（前からある記録もここ） */
+const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r.tax : '';
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
-  store: text(r.store), price: toPrice(r.price), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
+  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
   photo: text(r.photo), receipt: text(r.receipt), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */

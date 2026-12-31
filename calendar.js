@@ -36,7 +36,7 @@ export function toIcs(list) {
     const day = r.date.replace(/-/g, ''), title = `${r.kind} ${r.store || '売り出し'}：${r.items.map(i => i.name).join('、')}`;
     lines.push('BEGIN:VEVENT', `UID:${r.items[0].id}-${day}@okaimono`, `DTSTAMP:${stamp}`, `DTSTART:${day}T090000`, `DTEND:${day}T093000`,
       `SUMMARY:${esc(title)}`,
-      `DESCRIPTION:${esc(r.items.map(i => [i.name, i.detail, i.price === null ? '' : i.price + '円'].filter(Boolean).join(' ')).join('\n'))}`,
+      `DESCRIPTION:${esc(r.items.map(i => [i.name, i.detail, i.price === null ? '' : i.price + '円' + ({ in: '（税込）', ex: '（税抜）' }[i.tax] || '')].filter(Boolean).join(' ')).join('\n'))}`,
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT');
   }
   return [...lines, 'END:VCALENDAR', ''].map(fold).join('\r\n');

@@ -3,6 +3,7 @@ import { today } from './store.js';
 
 const MODEL = 'claude-opus-5-6';
 const str = description => ({ type: 'string', description });
+const tax = description => ({ type: 'string', enum: ['税込', '税抜', '不明'], description });
 const AD = {
   type: 'object', additionalProperties: false,
   required: ['store', 'period_text', 'from', 'until', 'items', 'has_more'],
@@ -15,12 +16,13 @@ const AD = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['name', 'reading', 'detail', 'price', 'from', 'until'],
+        required: ['name', 'reading', 'detail', 'price', 'tax', 'from', 'until'],
         properties: {
           name: str('ふだんの呼び方の短い商品名。例: しょうゆ、豚こま切れ肉'),
           reading: str('nameの読みをひらがなで'),
           detail: str('メーカー・商品名・容量・「2点で」などの条件。なければ空文字'),
           price: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '円。税込価格があれば税込。読めなければnull' },
+          tax: tax('priceに書いた値段が税込か税抜か。広告に「税込」「税抜」「本体価格」「+税」などの印字があるときだけ判断し、なければ不明'),
           from: str('日替わりなど、広告全体と期間がちがう商品だけ、その初日 YYYY-MM-DD。同じなら空文字'),
           until: str('同じく、期間がちがう商品だけ、その最終日 YYYY-MM-DD。1日だけならfromと同じ日。同じなら空文字'),
         },
@@ -78,6 +80,7 @@ async function readImage(jpeg, apiKey, { schema, system, prompt, tooHard }) {
   try {
     const out = JSON.parse(body.content.filter(b => b.type === 'text').map(b => b.text).join(''));
     if (!Array.isArray(out.items)) throw 0;
+    for (const x of out.items) x.tax = { 税込: 'in', 税抜: 'ex' }[x.tax] || '';
     return out;
   } catch { throw new AiError('うまく読み取れませんでした。もう一度ためしてください。'); }
 }
@@ -103,12 +106,13 @@ const RECEIPT = {
       type: 'array', description: '買った商品。レジ袋・値引き・ポイント・小計・税の行は入れない',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['name', 'reading', 'detail', 'price'],
+        required: ['name', 'reading', 'detail', 'price', 'tax'],
         properties: {
           name: str('ふだんの呼び方の短い商品名。例: しょうゆ、豚こま切れ肉。略されていて分からなければ印字のまま'),
           reading: str('nameの読みをひらがなで。分からなければ空文字'),
           detail: str('レシートに印字された商品名そのまま。2個以上なら最後に「×個数」'),
           price: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '印字された1個あたりの円。その商品への値引きがあれば引いた後' },
+          tax: tax('priceに書いた値段が税込か税抜か。小計に消費税を足して合計にしているレシート（外税）なら税抜、内税・税込と印字されていれば税込。計算しなおさず、判断できなければ不明'),
         },
       },
     },

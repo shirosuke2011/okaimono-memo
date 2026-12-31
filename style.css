@@ -111,3 +111,26 @@ pre{margin:0;padding:12px;background:#fff;border-radius:12px;white-space:pre-wra
 .sizes button{border:2px solid transparent;border-radius:16px;background:#fff;padding:8px 2px;font-size:15px;font-weight:700}
 .sizes b{display:block;line-height:40px;font-family:var(--round)}
 .sizes [aria-pressed=true]{border-color:var(--navy);background:var(--coral)}
+.price .tax{display:inline-block;margin-left:8px;border:1.5px solid currentColor;border-radius:6px;padding:0 6px;font-size:.74rem;line-height:1.5;letter-spacing:0;vertical-align:.2em}
+.chips.taxes{display:grid;grid-template-columns:1fr 1fr}
+.chips.taxes button{border:1.5px solid var(--edge)}
+.chips.taxes [aria-pressed=true]{border-color:var(--navy);background:var(--coral)}
+/* リストとカレンダーの切りかえ */
+.switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:color-mix(in srgb,var(--navy) 13%,#fff);border-radius:99px;padding:4px;margin-bottom:16px}
+.switch button{border:0;border-radius:99px;background:none;font-size:.9rem;font-weight:700}
+.switch [aria-pressed=true]{background:var(--card)}
+.month{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.month h2{margin:0}
+.month button{width:56px;height:56px;border:0;border-radius:50%;background:var(--card);font-size:1.7rem;line-height:1;font-weight:700}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;background:var(--card);border-radius:18px;padding:8px 4px}
+.cal b{text-align:center;font-size:min(.8rem,18px);color:var(--soft)}
+.cal button{min-width:0;min-height:54px;border:2px solid transparent;border-radius:12px;background:none;padding:2px 0;font-size:min(1rem,22px);line-height:1.4;font-variant-numeric:tabular-nums}
+.cal .today{font-weight:800;text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:4px}
+.cal [aria-pressed=true]{background:var(--coral);border-color:var(--navy)}
+.marks{display:flex;justify-content:center;gap:4px;height:12px;margin-top:4px}
+/* 色だけに頼らないよう、丸と四角で形も変える */
+i.sale,i.got{display:inline-block;flex:none;width:11px;height:11px;background:var(--red);border-radius:50%}
+i.got{background:var(--navy);border-radius:2px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 20px;margin:10px 4px 20px;font-size:.86rem}
+.legend i{margin-right:8px}
+h3{font-size:.9rem;margin:0 0 6px;color:var(--soft)}
