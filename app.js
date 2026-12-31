@@ -1,7 +1,10 @@
 import * as S from './store.js';
 import { reminders, toIcs, holiday } from './calendar.js';
 import { bouquet, flower } from './flowers.js';
-import { readAd, readReceipt, AiError, MODEL_NAME } from './ai.js';
+import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
+
+/** sw.js の CACHE の番号とそろえる */
+const VERSION = 'v44';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -122,8 +125,8 @@ function thumb(id) {
   }).catch(() => img.remove());
   return img;
 }
-/** 商品に付ける自分の写真。AIには送らない。store() を呼ぶまで端末には保存しない */
-function picField(id = '', done = 'これでよい') {
+/** 商品に付ける自分の写真。store() を呼ぶまで端末には保存しない。onphoto: 写真が決まった・はずれたときに呼ぶ */
+function picField(id = '', done = 'これでよい', onphoto) {
   let blob = null, now = id, turn = 0, work = Promise.resolve();
   const view = h('div'), say = h('p', { role: 'status' }), tools = h('div');
   const tell = (msg = '', bad) => { say.textContent = msg; say.className = bad ? 'danger' : 'sub'; say.hidden = !msg; };
@@ -132,7 +135,7 @@ function picField(id = '', done = 'これでよい') {
     try {
       const b = await shrink(file, true);
       if (my !== turn) return;
-      blob = b; now = ''; draw(); tell(`「${done}」を押すと、この写真が付きます。`);
+      blob = b; now = ''; draw(); tell(`「${done}」を押すと、この写真が付きます。`); onphoto?.(b);
     } catch { if (my === turn) tell('この写真は開けませんでした。別の写真をためしてください。', true); }
   };
   const input = capture => { const el = h('input', { type: 'file', accept: 'image/*', capture, hidden: true, onchange: () => { const f = el.files[0]; if (f) work = take(f, ++turn); el.value = ''; } }); return el; };
@@ -146,7 +149,7 @@ function picField(id = '', done = 'これでよい') {
       if (now) S.getPhoto(now).catch(() => null).then(x => { if (my === turn) view.replaceChildren(x ? zoomPhoto(x, '商品の写真') : h('p', {}, '写真が見つかりませんでした。')); });
     }
     tools.replaceChildren(h('div', { className: 'pair' }, b(has ? '撮ってかえる' : '写真を撮る', () => cam.click()), b(has ? '選んでかえる' : '写真から選ぶ', () => lib.click())),
-      ...[has && b('写真をはずす', () => { turn++; blob = null; now = ''; draw(); tell(id ? `「${done}」を押すと、写真がはずれます。` : ''); }),
+      ...[has && b('写真をはずす', () => { turn++; blob = null; now = ''; draw(); tell(id ? `「${done}」を押すと、写真がはずれます。` : ''); onphoto?.(null); }),
         id && now !== id && b('元の写真にもどす', () => { turn++; blob = null; now = id; draw(); tell(); })].filter(Boolean));
   };
   draw(); tell();
@@ -215,7 +218,7 @@ function viewList() {
 
   return [viewSwitch(),
     h('form', { className: 'add', onsubmit: add }, input, h('button', {}, '入れる')),
-    h('button', { className: 'addpic', onclick: () => newItem(input.value.trim()) }, '写真をつけて入れる'),
+    h('button', { className: 'addpic', onclick: () => newItem(input.value.trim()) }, '商品の写真から入れる'),
     urgent ? h('div', { className: 'alert' }, `今日かあしたまで：${urgent}つ`) : '',
     names.length ? h('div', { className: 'chips' }, chip('ぜんぶ', ''), names.map(n => chip(n, n))) : '',
     items.length ? h('ul', {}, items.map(itemRow))
@@ -290,20 +293,51 @@ function openCalendar(ics) {
   location.href = url;
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-/** 写真をつけて新しく入れる */
+/** 商品の写真から新しく入れる */
 function newItem(value) {
   const name = h('input', { value, placeholder: '例：しょうゆ', maxLength: 100 }), detail = h('input', { placeholder: 'メーカーや大きさなど' });
-  const store = storeField(storeFilter), pic = picField('', '買うものに入れる');
-  sheet(h('h2', {}, '写真をつけて入れる'), h('label', {}, 'ほしいもの', name), pic.el, h('label', {}, 'メモ', detail), store.el,
+  let read = null, turn = 0;
+  const say = h('p', { role: 'status', hidden: true }), again = h('button', { type: 'button', className: 'big', hidden: true }, '写真から名前を読む');
+  const tell = (msg, cls = 'sub') => { say.textContent = msg; say.className = cls; say.hidden = !msg; };
+  const readName = async blob => {
+    const my = ++turn, before = [name.value, detail.value];
+    again.hidden = true;
+    if (!S.getApiKey()) return tell('名前を下に書いてください。');
+    tell('AIが商品名を読んでいます…', 'wait');
+    try {
+      const out = await readProduct(blob, S.getApiKey());
+      if (my !== turn) return;
+      if (!out) { again.hidden = false; return tell('商品名が分かりませんでした。下に書くか、名前のあたりを大きく撮ってください。', 'danger'); }
+      // 待っているあいだに自分で書いたところは、書きかえない
+      if (name.value === before[0]) { name.value = out.name; read = out; }
+      if (detail.value === before[1]) detail.value = out.detail;
+      tell('写真から読みました。ちがっていたら直してください。');
+    } catch (e) {
+      if (my !== turn) return;
+      if (!(e instanceof AiError)) console.error(e);
+      again.hidden = false; tell(e instanceof AiError ? e.message : 'うまく読み取れませんでした。', 'danger');
+    }
+  };
+  let shot = null;
+  again.addEventListener('click', () => shot && readName(shot));
+  // 名前がまだないときだけ、すぐ読む。もう書いてあれば、たのまれたときだけ読む（料金がかかるため）
+  const store = storeField(storeFilter), pic = picField('', '買うものに入れる', b => {
+    shot = b; turn++; tell(''); again.hidden = true;
+    if (b && !name.value.trim()) readName(b); else if (b && S.getApiKey()) again.hidden = false;
+  });
+  const fields = [h('label', {}, 'ほしいもの', name), h('label', {}, 'メモ', detail)];
+  sheet(h('h2', {}, '商品の写真から入れる'),
+    pic.el, say, again, ...fields, store.el,
     h('button', { className: 'big main', onclick: async e => {
       const b = e.currentTarget;
       if (!name.value.trim()) return name.focus();
       b.disabled = true;
       const id = await pic.store();
       if (id === null) return void (b.disabled = false);
-      const rec = S.clean({ name: name.value, detail: detail.value, store: store.input.value, pic: id });
+      const rec = S.clean({ name: name.value, reading: read && name.value.trim() === read.name.trim() ? read.reading : '', detail: detail.value, store: store.input.value, pic: id });
       S.data.items.push(rec);
       if (!persist()) { S.data.items = S.data.items.filter(x => x !== rec); b.disabled = false; return; }
+      turn++;
       closeSheet(); render(); toast(`「${rec.name}」を入れました`);
     } }, '買うものに入れる'), closeButton());
 }
@@ -774,9 +808,9 @@ function settings() {
     } }, sample, label);
   }));
   sheet(h('h2', {}, '文字の大きさ'), sizes,
-    h('h2', {}, '写真の読み取り'), h('p', {}, '使っているモデル：', h('b', {}, MODEL_NAME)),
+    h('h2', {}, '写真の読み取り'), h('p', {}, '使っているモデル：', h('b', {}, MODEL_NAME)), h('p', { className: 'sub' }, `アプリの版：${VERSION}`),
     h('label', {}, '写真を読むAIのキー（Claude API）', key),
-    h('p', { className: 'sub' }, 'キーはこのiPhoneの中にだけ保存します。選んだ広告やレシートの写真は、読み取りのためAnthropic社に送られます。'),
+    h('p', { className: 'sub' }, 'キーはこのiPhoneの中にだけ保存します。広告・レシート・商品の写真は、読み取りのためAnthropic社に送られます。'),
     h('button', { className: 'big main', onclick: () => {
       const k = key.value.trim();
       if (!k) return key.focus();
@@ -818,4 +852,10 @@ document.addEventListener('visibilitychange', () => {
 });
 S.prunePhotos().catch(console.error);
 navigator.storage?.persist?.().catch(() => {});
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+if ('serviceWorker' in navigator) {
+  // 開いてすぐ、まだ何も触っていないうちに新しい版が届いたら、その場で切りかえる
+  let touched = !navigator.serviceWorker.controller;
+  for (const type of ['pointerdown', 'keydown', 'input']) addEventListener(type, () => { touched = true; }, { once: true, capture: true });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!touched && performance.now() < 20000 && !$('#sheet').open) location.reload(); });
+  navigator.serviceWorker.register('sw.js').catch(console.error);
+}
