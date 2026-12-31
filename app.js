@@ -39,6 +39,10 @@ function persist() {
 }
 function render() {
   $('#title').textContent = titles[tab];
+  $('#today').textContent = '今日は ' + jpDay(S.today());
+  const n = S.data.items.length;
+  $('#count').hidden = tab !== 'list' || !n;
+  $('#count').textContent = n + 'つ';
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('#main').replaceChildren(...({ list: viewList, scan: viewScan, history: viewHistory })[tab]());
 }
@@ -116,24 +120,32 @@ function viewList() {
 
   return [
     h('form', { className: 'add', onsubmit: add }, input, h('button', {}, '入れる')),
-    urgent ? h('div', { className: 'alert' }, `今日かあしたまでのものが${urgent}つあります`) : '',
+    urgent ? h('div', { className: 'alert' }, `今日かあしたまで：${urgent}つ`) : '',
     names.length ? h('div', { className: 'chips' }, chip('ぜんぶ', ''), names.map(n => chip(n, n))) : '',
     items.length ? h('ul', {}, items.map(itemRow))
-      : h('p', { className: 'empty' }, '買うものはまだありません。上に書くか、「写真で入れる」から入れてください。'),
+      : empty('bag', '買うものはまだありません。上に書くか、「写真で入れる」から入れてください。'),
   ];
 }
-function checkIcon() {
+/** 決まった絵だけに使う（読み取った文字は絶対に渡さない） */
+function svg(markup) {
   const t = document.createElement('template');
-  t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>';
+  t.innerHTML = markup;
   return t.content.firstChild;
 }
+const checkIcon = () => svg('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>');
+const art = {
+  flyer: '<svg class="art" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-7 48 48)"><rect x="16" y="10" width="64" height="76" rx="5" fill="#fff"/><path d="M16 15a5 5 0 015-5h54a5 5 0 015 5v13H16z" fill="var(--red)"/><path d="M25 19h30" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="33" cy="45" r="9" fill="var(--coral)"/><path d="M54 40h17M54 49h11" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/><path d="M25 70h16M25 78h10" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/><path d="M52 63h21v15H52z" fill="#fff" stroke="var(--navy)" stroke-width="2.5" stroke-dasharray="4 3"/></g></svg>',
+  receipt: '<svg class="art" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(6 48 48)"><path d="M24 8h48v78l-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5z" fill="var(--paper)"/><path d="M36 21h24" stroke="var(--navy)" stroke-width="5" stroke-linecap="round"/><path d="M32 34h18M32 44h14M32 54h20M60 34h4M60 44h4M60 54h4" stroke="var(--soft)" stroke-width="3.5" stroke-linecap="round"/><path d="M32 67h32" stroke="var(--coral)" stroke-width="10"/><path d="M32 67h12M54 67h10" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/></g></svg>',
+  bag: '<svg class="art" viewBox="0 0 96 96" aria-hidden="true"><path d="M33 34v-7a15 15 0 0130 0v7" fill="none" stroke="var(--navy)" stroke-width="5" stroke-linecap="round"/><path d="M20 33h56l-5 50H25z" fill="var(--coral)"/><path d="M37 57l8 8 15-17" fill="none" stroke="var(--navy)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const empty = (pic, msg) => h('div', { className: 'empty' }, svg(art[pic]), h('p', {}, msg));
 function itemRow(i) {
   const last = S.lastPurchase(i);
-  return h('li', { className: 'row' },
+  return h('li', { className: 'row ticket' },
     h('button', { className: 'body', onclick: () => editItem(i) },
       h('span', { className: 'name' }, i.name),
       i.detail && h('span', { className: 'sub' }, i.detail),
-      (i.price !== null || i.from || i.until) && h('span', {}, i.price !== null && priceTag(i.price), dateBadge(i)),
+      (i.price !== null || i.from || i.until) && h('span', { className: 'deal' }, i.price !== null && priceTag(i.price), dateBadge(i)),
       i.store && h('span', { className: 'sub' }, i.store),
       last && h('span', { className: 'last' }, `前回 ${jpDate(last.date)}：${[last.store || 'お店の記録なし', yen(last.price)].filter(Boolean).join(' ')}`,
         S.norm(last.name) !== S.norm(i.name) && h('span', { className: 'sub' }, `（${last.name}）`))),
@@ -268,15 +280,15 @@ function viewScan() {
     const pick = (kind, capture) => h('input', { type: 'file', accept: 'image/*', capture, hidden: true, onchange: e => startScan(e.target.files[0], kind) });
     const cam = pick('ad', 'environment'), lib = pick('ad'), rcam = pick('receipt', 'environment'), rlib = pick('receipt');
     return [
-      h('h2', {}, '広告から、ほしいものを入れる'),
+      h('section', { className: 'panel ad' }, h('div', { className: 'lead' }, svg(art.flyer), h('h2', {}, '広告から、ほしいものを入れる')),
       h('p', {}, '商品と値段を読み取ります。ほしい商品のあたりを大きく写してください。'),
       h('button', { className: 'big main', onclick: () => cam.click() }, 'チラシを撮る'),
       h('button', { className: 'big', onclick: () => lib.click() }, 'スマホの写真から選ぶ'),
-      h('p', { className: 'sub' }, 'スマホで見た広告は、画面を写真に撮って（スクリーンショット）から「スマホの写真から選ぶ」を押してください。'),
-      h('h2', { className: 'gap' }, 'レシートから、買ったものを残す'),
+      h('p', { className: 'sub' }, 'スマホで見た広告は、画面を写真に撮って（スクリーンショット）から「スマホの写真から選ぶ」を押してください。')),
+      h('section', { className: 'panel' }, h('div', { className: 'lead' }, svg(art.receipt), h('h2', {}, 'レシートから、買ったものを残す')),
       h('p', {}, 'お店・日付・商品・値段を読み取り、レシートの写真もとっておきます。'),
       h('button', { className: 'big main', onclick: () => rcam.click() }, 'レシートを撮る'),
-      h('button', { className: 'big', onclick: () => rlib.click() }, 'スマホの写真から選ぶ'),
+      h('button', { className: 'big', onclick: () => rlib.click() }, 'スマホの写真から選ぶ')),
       cam, lib, rcam, rlib,
     ];
   }
@@ -376,7 +388,7 @@ async function saveReceipt(my, info, list, clear) {
 }
 function receiptList() {
   const list = [...S.data.receipts].sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
-  sheet(h('h2', {}, 'とってあるレシート'), h('ul', {}, list.map(r => h('li', { className: 'row' }, h('button', { className: 'body', onclick: () => receiptSheet(r) },
+  sheet(h('h2', {}, 'とってあるレシート'), h('ul', {}, list.map(r => h('li', { className: 'row paper' }, h('button', { className: 'body', onclick: () => receiptSheet(r) },
     h('span', { className: 'where' }, r.store || 'お店の記録なし'), h('span', { className: 'sub' }, `${jpDate(r.date)}　${r.total === null ? '' : '合計 ' + yen(r.total)}`))))), closeButton('とじる'));
 }
 async function receiptSheet(r) {
@@ -404,10 +416,10 @@ function viewHistory() {
     box.replaceChildren(groups.size ? h('ul', {}, [...groups.values()].map(g => h('li', { className: 'row' },
       h('button', { className: 'body', onclick: () => historySheet(g[0].name) },
         h('span', { className: 'name' }, g[0].name), g[0].detail && h('span', { className: 'sub' }, g[0].detail),
-        h('span', { className: 'where' }, g[0].store || 'お店の記録なし'),
+        h('span', { className: 'where' }, g[0].store ? h('mark', {}, g[0].store) : 'お店の記録なし'),
         h('span', { className: 'sub' }, `${jpDate(g[0].date)}　${yen(g[0].price)}`),
         g.length > 1 && h('span', { className: 'sub' }, `ほかに${g.length - 1}回`)))))
-      : h('p', { className: 'empty' }, q ? '見つかりませんでした。短い言葉や、ひらがなでもためしてください。' : '「買うもの」で「買った」を押すと、お店と値段がここに残ります。'));
+      : empty('receipt', q ? '見つかりませんでした。短い言葉や、ひらがなでもためしてください。' : '「買うもの」で「買った」を押すと、お店と値段がここに残ります。'));
   };
   fill();
   const n = S.data.receipts.length;
@@ -498,7 +510,7 @@ render();
 // 日付が変わってから開き直したとき「今日まで」を正しくする（入力中は触らない）
 let shownDay = S.today();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && shownDay !== S.today()) { shownDay = S.today(); if (tab === 'list') render(); }
+  if (!document.hidden && shownDay !== S.today()) { shownDay = S.today(); $('#today').textContent = '今日は ' + jpDay(shownDay); if (tab === 'list') render(); }
 });
 S.prunePhotos().catch(console.error);
 navigator.storage?.persist?.().catch(() => {});
