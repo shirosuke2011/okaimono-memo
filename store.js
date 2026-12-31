@@ -1,0 +1,140 @@
+// データはすべてこの端末の中に保存する（メモ=localStorage、写真=IndexedDB）
+const KEY = 'okaimono.data';
+const API_KEY = 'okaimono.apikey';
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+export const daysUntil = ymd => Math.round((Date.parse(ymd) - Date.parse(today())) / 864e5);
+
+const text = (v, max = 200) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+const ymd = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : '';
+export const toPrice = v => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(String(v).normalize('NFKC').replace(/[,円¥\s]/g, ''));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+};
+export const clean = r => ({
+  id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
+  store: text(r.store), price: toPrice(r.price), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
+  photo: text(r.photo), receipt: text(r.receipt), created: Number(r.created) || Date.now(),
+});
+/** レシート1枚。photo=元の写真、text=印字された全文 */
+export const cleanReceipt = r => ({
+  id: text(r.id) || uid(), store: text(r.store), date: ymd(r.date), total: toPrice(r.total),
+  photo: text(r.photo), text: text(r.text, 20000), created: Number(r.created) || Date.now(),
+});
+const cleanAll = d => ({
+  items: (Array.isArray(d?.items) ? d.items : []).map(clean).filter(x => x.name),
+  history: (Array.isArray(d?.history) ? d.history : []).map(clean).filter(x => x.name && x.date),
+  receipts: (Array.isArray(d?.receipts) ? d.receipts : []).map(cleanReceipt).filter(x => x.date),
+});
+
+export let data = { items: [], history: [], receipts: [] };
+let broken = false;
+export function load() {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return;
+  try { data = cleanAll(JSON.parse(raw)); }
+  catch { broken = true; localStorage.setItem(KEY + '.broken', raw); }
+}
+export const save = () => localStorage.setItem(KEY, JSON.stringify(data));
+export function importJson(raw) {
+  const d = JSON.parse(raw);
+  if (d?.app !== 'okaimono') throw new Error('not a backup');
+  const before = data;
+  data = cleanAll(d);
+  try { save(); } catch (e) { data = before; throw e; }
+}
+
+
+// 控えの形式: 「OKAIMONO2」+ 改行 + JSONのバイト数 + 改行 + JSON + 写真を順につないだもの
+const MAGIC = 'OKAIMONO2\n';
+export async function exportBackup() {
+  const parts = [], photos = [];
+  for (const id of usedPhotos()) {
+    const blob = await getPhoto(id);
+    if (blob) { parts.push(blob); photos.push({ id, size: blob.size }); }
+  }
+  const json = new Blob([JSON.stringify({ app: 'okaimono', version: 2, ...data, photos })]);
+  return new Blob([MAGIC, json.size + '\n', json, ...parts]);
+}
+export async function importBackup(file) {
+  const head = await file.slice(0, 40).text();
+  if (!head.startsWith(MAGIC)) return importJson(await file.text()); // 写真なしの古い控え
+  const size = head.slice(MAGIC.length).split('\n')[0];
+  let pos = MAGIC.length + size.length + 1;
+  const d = JSON.parse(await file.slice(pos, pos += Number(size)).text());
+  if (d.app !== 'okaimono' || !Array.isArray(d.photos)) throw new Error('not a backup');
+  if (pos + d.photos.reduce((n, p) => n + p.size, 0) !== file.size) throw new Error('truncated');
+  // 写真を全部入れ終わってからメモを入れかえる。途中で失敗しても今のメモは変わらない
+  for (const p of d.photos) {
+    const buf = await file.slice(pos, pos += p.size).arrayBuffer();
+    await photos('readwrite', s => s.put(buf, p.id));
+  }
+  importJson(JSON.stringify(d));
+}
+
+const SIZE = 'okaimono.size';
+export const getSize = () => ['s', 'm', 'l'].includes(localStorage.getItem(SIZE)) ? localStorage.getItem(SIZE) : 'm';
+export const setSize = v => localStorage.setItem(SIZE, v);
+
+export const getApiKey = () => localStorage.getItem(API_KEY) || '';
+export const setApiKey = k => k ? localStorage.setItem(API_KEY, k) : localStorage.removeItem(API_KEY);
+
+// ひらがな・カタカナ・全角半角のちがいを無視してくらべる
+export const norm = s => (s || '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s・、。]/g, '');
+
+const byNewest = (a, b) => b.date.localeCompare(a.date) || b.created - a.created;
+export const purchases = () => [...data.history].sort(byNewest);
+
+/** 同じ商品と思われる、いちばん最近の買い物。同じ名前を優先し、なければ名前を含むもの。 */
+export function lastPurchase(item) {
+  const n = norm(item.name), list = purchases();
+  const same = list.find(h => norm(h.name) === n);
+  if (same || n.length < 2) return same;
+  return list.find(h => { const m = norm(h.name); return m.length >= 2 && (m.includes(n) || n.includes(m)); });
+}
+
+const keys = r => [norm(r.name), norm(r.reading)].filter(Boolean);
+/** 漢字とひらがなのちがい（卵・たまご）も、読みがあれば同じとみなす */
+export const sameName = (a, b) => keys(a).some(k => keys(b).includes(k));
+export const similarName = (a, b) => keys(a).some(k => keys(b).some(m => k.length >= 2 && m.length >= 2 && (k.includes(m) || m.includes(k))));
+
+/** よく使う順のお店 */
+export function stores() {
+  const count = new Map();
+  for (const r of [...data.history, ...data.items]) if (r.store) count.set(r.store, (count.get(r.store) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+
+let dbp;
+const db = () => dbp ||= new Promise((ok, ng) => {
+  const r = indexedDB.open('okaimono', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('photos');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => { dbp = null; ng(r.error); };
+});
+async function photos(mode, fn) {
+  const tx = (await db()).transaction('photos', mode), req = fn(tx.objectStore('photos'));
+  return new Promise((ok, ng) => { tx.oncomplete = () => ok(req.result); tx.onerror = tx.onabort = () => ng(tx.error); });
+}
+// iOSのSafariはBlobの保存が不安定なことがあるので、ArrayBufferで保存する
+export async function putPhoto(blob) {
+  const id = uid(), buf = await blob.arrayBuffer();
+  await photos('readwrite', s => s.put(buf, id));
+  return id;
+}
+export async function getPhoto(id) {
+  const buf = await photos('readonly', s => s.get(id));
+  return buf && new Blob([buf], { type: 'image/jpeg' });
+}
+const usedPhotos = () => new Set([...data.items, ...data.history, ...data.receipts].map(r => r.photo).filter(Boolean));
+/** どこからも使われていない写真を消す（起動時だけ。取り消し操作とぶつからないように） */
+export async function prunePhotos() {
+  if (broken) return; // メモを読めなかったときは、写真まで消さない
+  const used = usedPhotos();
+  for (const k of await photos('readonly', s => s.getAllKeys())) if (!used.has(k)) await photos('readwrite', s => s.delete(k));
+}

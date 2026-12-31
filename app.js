@@ -1,0 +1,505 @@
+import * as S from './store.js';
+import { reminders, toIcs } from './calendar.js';
+import { readAd, readReceipt, AiError } from './ai.js';
+
+const $ = s => document.querySelector(s);
+/** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat().filter(k => k || k === 0));
+  return e;
+}
+const yen = p => p === null ? '' : p.toLocaleString('ja-JP') + '円';
+const priceTag = p => h('span', { className: 'price' }, p.toLocaleString('ja-JP'), h('small', {}, '円'));
+const jpDate = d => { const [y, m, n] = d.split('-').map(Number); return (y === new Date().getFullYear() ? '' : y + '年') + `${m}月${n}日`; };
+
+/** 日付に曜日をつける。売り出し日のまちがいに気づきやすくするため */
+const jpDay = d => jpDate(d) + `(${'日月火水木金土'[new Date(d + 'T00:00').getDay()]})`;
+const period = (a, b) => a && a === b ? jpDay(a) + 'だけ' : [a && jpDay(a) + 'から', b && jpDay(b) + 'まで'].filter(Boolean).join(' ');
+const started = i => !i.from || S.daysUntil(i.from) <= 0;
+/** 売り出し日の入力欄 */
+function periodField(from, until) {
+  const a = h('input', { type: 'date', value: from }), b = h('input', { type: 'date', value: until });
+  const ok = () => !(a.value && b.value && a.value > b.value) || (alert('「いつから」が「いつまで」より後になっています。'), false);
+  return { a, b, ok, el: h('div', { className: 'two' }, h('label', {}, 'いつから', a), h('label', {}, 'いつまで', b)) };
+}
+
+let tab = 'list', storeFilter = '', query = '', lastStore = '', scan = null;
+const titles = { list: '買うもの', scan: '写真で入れる', history: 'どこで買った？' };
+
+function persist() {
+  try { S.save(); return true; }
+  catch { alert('保存できませんでした。iPhoneの空き容量を確かめてください。'); return false; }
+}
+function render() {
+  $('#title').textContent = titles[tab];
+  document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#main').replaceChildren(...({ list: viewList, scan: viewScan, history: viewHistory })[tab]());
+}
+function go(t) { tab = t; render(); scrollTo(0, 0); }
+
+let toastTimer;
+function toast(msg, undo) {
+  clearTimeout(toastTimer);
+  const t = $('#toast');
+  t.replaceChildren(h('span', {}, msg), undo ? h('button', { onclick: () => { t.hidden = true; undo(); persist(); render(); } }, 'もとに戻す') : '');
+  t.hidden = false;
+  toastTimer = setTimeout(() => t.hidden = true, undo ? 8000 : 3500);
+}
+function sheet(...kids) {
+  const d = $('#sheet');
+  d.replaceChildren(...kids.flat().filter(Boolean));
+  // 開いた瞬間に入力欄が選ばれてキーボードが出るのを防ぐ
+  Object.assign(d.firstElementChild, { tabIndex: d.firstElementChild.tagName === 'H2' ? -1 : 0, autofocus: true });
+  if (!d.open) d.showModal();
+  d.firstElementChild.focus();
+  d.scrollTop = 0;
+}
+const closeSheet = () => $('#sheet').close();
+const closeButton = (label = 'やめる') => h('button', { className: 'big', onclick: closeSheet }, label);
+
+/** お店の入力欄と、よく行くお店のボタン */
+function storeField(value, label = 'お店') {
+  const input = h('input', { value, placeholder: 'お店の名前', autocomplete: 'off', maxLength: 100 });
+  const names = S.stores().slice(0, 6);
+  const btns = names.map(n => h('button', { type: 'button', onclick: () => { input.value = n; mark(); } }, n));
+  const mark = () => btns.forEach((b, i) => b.setAttribute('aria-pressed', names[i] === input.value.trim()));
+  input.addEventListener('input', mark);
+  mark();
+  return { input, el: h('div', {}, h('label', {}, label, input), names.length ? h('div', { className: 'chips' }, btns) : '') };
+}
+const priceInput = v => h('input', { value: v ?? '', inputMode: 'numeric', placeholder: '分からなければ空のまま', maxLength: 12 });
+
+function photoButton(r, label = '元の広告を見る', alt = '元の広告の写真') {
+  return r.photo && h('button', { className: 'big', onclick: async () => {
+    const blob = await S.getPhoto(r.photo).catch(() => null);
+    if (!blob) return toast('写真が見つかりませんでした');
+    const url = URL.createObjectURL(blob);
+    sheet(closeButton('とじる'), h('img', { className: 'shot', src: url, alt, onload: () => URL.revokeObjectURL(url) }));
+  } }, label);
+}
+
+// ---------- 買うもの ----------
+function dateBadge({ from, until }) {
+  if (!from && !until) return '';
+  const s = from ? S.daysUntil(from) : -1, n = until ? S.daysUntil(until) : 99;
+  const [cls, label] = n < 0 ? ['past', '期限がすぎました']
+    : s > 0 ? ['soon', from === until ? period(from, until) : (s === 1 ? 'あした' : jpDay(from)) + 'から']
+    : n === 0 ? ['now', from === until ? '今日だけ' : '今日まで'] : n === 1 ? ['now', 'あしたまで']
+    : s === 0 ? ['', '今日から'] : until ? ['', jpDay(until) + 'まで'] : ['', '売り出し中'];
+  return h('span', { className: `until ${cls}` }, label);
+}
+function viewList() {
+  const all = S.data.items;
+  const names = [...new Set(all.map(i => i.store).filter(Boolean))];
+  if (!names.includes(storeFilter)) storeFilter = '';
+  // 売り出し中は終わりが近い順、次に始まりが近い順、日付なし、期限切れの順
+  const rank = i => i.until && S.daysUntil(i.until) < 0 ? 1e7 : !started(i) ? 1e4 + S.daysUntil(i.from) : i.until ? S.daysUntil(i.until) : 1e6;
+  const items = all.filter(i => !storeFilter || i.store === storeFilter).sort((a, b) => rank(a) - rank(b) || b.created - a.created);
+  const urgent = all.filter(i => i.until && started(i) && [0, 1].includes(S.daysUntil(i.until))).length;
+
+  const input = h('input', { placeholder: '買いたいもの', ariaLabel: '買いたいもの', enterKeyHint: 'done', autocomplete: 'off', maxLength: 100 });
+  const add = e => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    S.data.items.push(S.clean({ name, store: storeFilter }));
+    if (persist()) { render(); toast(`「${name}」を入れました`); }
+  };
+  const chip = (label, v) => h('button', { 'aria-pressed': String(storeFilter === v), onclick: () => { storeFilter = v; render(); } }, label);
+
+  return [
+    h('form', { className: 'add', onsubmit: add }, input, h('button', {}, '入れる')),
+    urgent ? h('div', { className: 'alert' }, `今日かあしたまでのものが${urgent}つあります`) : '',
+    names.length ? h('div', { className: 'chips' }, chip('ぜんぶ', ''), names.map(n => chip(n, n))) : '',
+    items.length ? h('ul', {}, items.map(itemRow))
+      : h('p', { className: 'empty' }, '買うものはまだありません。上に書くか、「写真で入れる」から入れてください。'),
+  ];
+}
+function checkIcon() {
+  const t = document.createElement('template');
+  t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>';
+  return t.content.firstChild;
+}
+function itemRow(i) {
+  const last = S.lastPurchase(i);
+  return h('li', { className: 'row' },
+    h('button', { className: 'body', onclick: () => editItem(i) },
+      h('span', { className: 'name' }, i.name),
+      i.detail && h('span', { className: 'sub' }, i.detail),
+      (i.price !== null || i.from || i.until) && h('span', {}, i.price !== null && priceTag(i.price), dateBadge(i)),
+      i.store && h('span', { className: 'sub' }, i.store),
+      last && h('span', { className: 'last' }, `前回 ${jpDate(last.date)}：${[last.store || 'お店の記録なし', yen(last.price)].filter(Boolean).join(' ')}`,
+        S.norm(last.name) !== S.norm(i.name) && h('span', { className: 'sub' }, `（${last.name}）`))),
+    h('button', { className: 'done', ariaLabel: `${i.name}を買った`, onclick: () => buySheet(i) }, checkIcon(), '買った'));
+}
+function buySheet(i) {
+  const store = storeField(i.store || lastStore, 'どこで買いましたか？'), price = priceInput(i.price);
+  const date = h('input', { type: 'date', value: S.today(), max: S.today() });
+  sheet(h('h2', {}, i.name), store.el, h('label', {}, 'いくら（円）', price), h('label', {}, '買った日', date),
+    h('button', { className: 'big main', onclick: () => {
+      const rec = S.clean({ ...i, id: '', from: '', until: '', period: '', store: store.input.value, price: price.value, date: date.value || S.today(), created: Date.now() });
+      const pos = S.data.items.indexOf(i);
+      S.data.items.splice(pos, 1); S.data.history.push(rec);
+      const undo = () => { S.data.history = S.data.history.filter(x => x !== rec); S.data.items.splice(pos, 0, i); };
+      if (!persist()) return undo();
+      if (rec.store) lastStore = rec.store;
+      closeSheet(); render(); toast('買ったものに記録しました', undo);
+    } }, '記録する'), closeButton());
+}
+const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** iPhoneはアプリを閉じている間に通知を出せないので、カレンダーの予定として知らせる */
+function remindSheet(items) {
+  const list = reminders(items);
+  if (!list.length) return;
+  sheet(h('h2', {}, '売り出し日にお知らせしますか？'),
+    h('p', {}, 'iPhoneのカレンダーに予定を入れます。その日の朝9時に知らせます。次の画面で「追加」を押してください。'),
+    h('ul', { className: 'goods' }, list.map(r => h('li', {}, h('span', {}, `${jpDay(r.date)} ${r.kind}`, h('span', { className: 'sub' }, [r.store, r.items.map(i => i.name).join('、')].filter(Boolean).join('：')))))),
+    h('button', { className: 'big main', onclick: () => { openCalendar(toIcs(list)); closeSheet(); } }, 'カレンダーに入れる'),
+    h('p', { className: 'sub' }, '後で日付を直したり買い終わったりしても、カレンダーの予定は変わりません。いらない予定はカレンダーで消してください。'), closeButton('入れない'));
+}
+function openCalendar(ics) {
+  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function editItem(i) {
+  const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceInput(i.price) }, when = periodField(i.from, i.until);
+  const store = storeField(i.store);
+  sheet(h('h2', {}, i.name), i.photo && h('p', { className: 'sub' }, `${jpDay(dayOf(i.created))}に入れた広告` + (i.period ? `。広告の表記「${i.period}」` : '')), photoButton(i),
+    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), store.el, h('label', {}, '値段（円）', f.price), when.el,
+    h('button', { className: 'big main', onclick: () => {
+      if (!f.name.value.trim()) return f.name.focus();
+      if (!when.ok()) return;
+      const before = { ...i };
+      Object.assign(i, S.clean({ ...i, name: f.name.value, reading: f.name.value.trim() === i.name ? i.reading : '', detail: f.detail.value, price: f.price.value, from: when.a.value, until: when.b.value, store: store.input.value }));
+      if (!persist()) return void Object.assign(i, before);
+      closeSheet(); render(); toast('直しました');
+      if (i.from !== before.from || i.until !== before.until) remindSheet([i]);
+    } }, 'これでよい'),
+    reminders([i]).length && h('button', { className: 'big', onclick: () => remindSheet([i]) }, 'カレンダーにお知らせを入れる'),
+    h('button', { className: 'big danger', onclick: () => remove('items', i) }, 'リストから消す'), closeButton());
+}
+function remove(kind, r) {
+  const pos = S.data[kind].indexOf(r);
+  S.data[kind].splice(pos, 1);
+  const undo = () => S.data[kind].splice(pos, 0, r);
+  if (!persist()) return undo();
+  closeSheet(); render(); toast(kind === 'receipts' ? 'レシートを消しました（買った記録は残ります）' : `「${r.name}」を消しました`, undo);
+}
+
+// ---------- 広告を撮る ----------
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const make = (edge, pixels, q) => {
+      const w = img.naturalWidth, ht = img.naturalHeight, k = Math.min(1, edge / Math.max(w, ht), Math.sqrt(pixels / (w * ht)));
+      const c = h('canvas', { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(ht * k)) });
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return new Promise((ok, ng) => c.toBlob(b => b ? ok(b) : ng(new Error('canvas')), 'image/jpeg', q));
+    };
+    // AIに送る分は小さな文字が読める大きさ、保存する分は軽くする
+    return { full: await make(2576, 3.6e6, .85), keep: await make(1600, 1.6e6, .7) };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function startScan(file, kind) {
+  if (!file) return;
+  const my = scan = { state: 'wait', kind };
+  render();
+  try { Object.assign(my, await shrink(file)); }
+  catch { if (scan === my) { scan = null; render(); toast('この写真は開けませんでした'); } return; }
+  my.url = URL.createObjectURL(my.keep);
+  if (scan === my) runAi(my);
+}
+async function runAi(my) {
+  if (!S.getApiKey()) { my.state = 'manual'; return render(); }
+  my.state = 'wait'; render();
+  try {
+    if (my.kind === 'receipt') {
+      const out = await readReceipt(my.full, S.getApiKey());
+      const r = S.cleanReceipt(out);
+      my.found = out.items.map(x => S.clean(x)).filter(x => x.name);
+      my.picked = new Set(my.found);
+      my.read = { store: r.store, date: r.date > S.today() ? '' : r.date, total: r.total, text: r.text };
+      my.msg = my.found.length ? '' : '商品を読み取れませんでした。レシートの写真だけを残すこともできます。';
+      my.retry = !my.found.length;
+      my.state = 'pick';
+    } else {
+    const out = await readAd(my.full, S.getApiKey());
+    const ad = S.clean({ from: out.from, until: out.until, period: out.period_text });
+    if (ad.from && ad.until && ad.from > ad.until) ad.from = ad.until = '';
+    my.ad = ad;
+    // own: 日替わりなど、広告全体とはちがう日付が書かれた商品
+    my.found = out.items.map(x => S.clean({ ...x, store: out.store, period: ad.period })).filter(x => x.name);
+    my.own = new Set(my.found.filter(x => (x.from || x.until) && !(x.from && x.until && x.from > x.until)));
+    my.picked = new Set(my.found.length === 1 ? my.found : []);
+    my.store = String(out.store || ''); my.more = out.has_more === true;
+    my.state = my.found.length ? 'pick' : 'manual';
+    my.msg = my.found.length ? '' : '商品が見つかりませんでした。';
+    }
+  } catch (e) {
+    if (!(e instanceof AiError)) console.error(e);
+    my.state = 'manual'; my.retry = true; my.msg = e instanceof AiError ? e.message : 'うまく読み取れませんでした。';
+  }
+  if (scan === my && tab === 'scan') render();
+  else if (scan === my) toast('写真を読み終わりました');
+}
+function endScan() { if (scan?.url) URL.revokeObjectURL(scan.url); scan = null; }
+async function addFromScan(list) {
+  const my = scan;
+  let photo = '';
+  try { photo = await S.putPhoto(my.keep); } catch (e) { console.error(e); }
+  const recs = list.map(x => S.clean({ ...x, photo }));
+  S.data.items.push(...recs);
+  if (!persist()) { S.data.items = S.data.items.filter(x => !recs.includes(x)); return; }
+  endScan(); storeFilter = ''; go('list');
+  toast(`${recs.length}つ入れました` + (photo ? '' : '（写真は保存できませんでした）'));
+  remindSheet(recs);
+}
+function viewScan() {
+  if (!scan) {
+    const pick = (kind, capture) => h('input', { type: 'file', accept: 'image/*', capture, hidden: true, onchange: e => startScan(e.target.files[0], kind) });
+    const cam = pick('ad', 'environment'), lib = pick('ad'), rcam = pick('receipt', 'environment'), rlib = pick('receipt');
+    return [
+      h('h2', {}, '広告から、ほしいものを入れる'),
+      h('p', {}, '商品と値段を読み取ります。ほしい商品のあたりを大きく写してください。'),
+      h('button', { className: 'big main', onclick: () => cam.click() }, 'チラシを撮る'),
+      h('button', { className: 'big', onclick: () => lib.click() }, 'スマホの写真から選ぶ'),
+      h('p', { className: 'sub' }, 'スマホで見た広告は、画面を写真に撮って（スクリーンショット）から「スマホの写真から選ぶ」を押してください。'),
+      h('h2', { className: 'gap' }, 'レシートから、買ったものを残す'),
+      h('p', {}, 'お店・日付・商品・値段を読み取り、レシートの写真もとっておきます。'),
+      h('button', { className: 'big main', onclick: () => rcam.click() }, 'レシートを撮る'),
+      h('button', { className: 'big', onclick: () => rlib.click() }, 'スマホの写真から選ぶ'),
+      cam, lib, rcam, rlib,
+    ];
+  }
+  const my = scan;
+  const shot = my.url && h('img', { className: 'shot', src: my.url, alt: '選んだ写真' });
+  const cancel = h('button', { className: 'big', onclick: () => { endScan(); render(); } }, 'やめる');
+  if (my.state === 'wait') return [shot || '', h('div', { className: 'wait', role: 'status' }, '写真を読んでいます。1分ほどかかることがあります。'), cancel];
+
+  if (my.kind === 'receipt') return viewReceiptCheck(my, shot, cancel);
+  if (my.state === 'pick') {
+    const when = periodField(my.ad.from, my.ad.until), note = h('p', { role: 'status' });
+    const dated = x => my.own.has(x) ? x : { ...x, from: when.a.value, until: when.b.value };
+    const badges = my.found.map(x => [x, h('span')]);
+    const check = () => {
+      Object.assign(my.ad, { from: when.a.value, until: when.b.value });
+      const a = my.ad.from, b = my.ad.until, bad = b && S.daysUntil(b) < 0;
+      note.className = bad || (!a && !b) ? 'alert' : 'sub';
+      note.textContent = bad ? `この広告は${jpDay(b)}に終わっています。日付を確かめてください。`
+        : !a && !b ? '売り出し日が読めませんでした。広告を見て入れてください。' : `${period(a, b)}の広告です。ちがっていたら上で直してください。`;
+      for (const [x, el] of badges) el.replaceChildren(dateBadge(dated(x)), my.own.has(x) ? h('span', { className: 'sub' }, `この商品は${period(x.from, x.until)}`) : '');
+    };
+    when.a.addEventListener('change', check); when.b.addEventListener('change', check);
+    check();
+    const store = storeField(my.store);
+    store.input.addEventListener('change', () => my.store = store.input.value);
+    const btn = h('button', { className: 'big main sticky', onclick: () => { if (!when.ok()) return; btn.disabled = true; addFromScan(my.found.filter(x => my.picked.has(x)).map(x => ({ ...dated(x), store: store.input.value }))); } });
+    const count = () => { btn.disabled = !my.picked.size; btn.textContent = my.picked.size ? `${my.picked.size}つを買うものに入れる` : 'ほしいものを選んでください'; };
+    count();
+    return [shot, store.el, h('h2', {}, 'いつの広告ですか？'), my.ad.period ? h('p', { className: 'sub' }, `広告の表記「${my.ad.period}」`) : '', when.el, note, h('h2', {}, 'ほしいものはどれですか？'),
+      badges.map(([x, badge]) => h('label', { className: 'pick' },
+        h('input', { type: 'checkbox', checked: my.picked.has(x), onchange: e => { e.target.checked ? my.picked.add(x) : my.picked.delete(x); count(); } }),
+        h('span', {}, h('span', { className: 'name' }, x.name), x.detail && h('span', { className: 'sub' }, x.detail),
+          x.price !== null && priceTag(x.price), badge))),
+      my.more ? h('p', { className: 'sub' }, '商品が多いので一部だけ出しています。ほかの商品は、近くで大きく撮りなおしてください。') : '',
+      btn, h('p'), cancel].flat();
+  }
+  const name = h('input', { placeholder: '例：しょうゆ', maxLength: 100 }), price = priceInput(null), when = periodField('', ''), store = storeField('');
+  return [shot, my.msg ? h('p', { role: 'alert' }, my.msg) : '',
+    my.retry ? h('button', { className: 'big', onclick: () => runAi(my) }, 'もう一度読み取る') : '',
+    h('h2', {}, '自分で書いて入れる'),
+    h('label', {}, 'ほしいもの', name), store.el, h('label', {}, '値段（円）', price), when.el,
+    h('button', { className: 'big main', onclick: e => {
+      if (!name.value.trim()) return name.focus();
+      if (!when.ok()) return;
+      e.currentTarget.disabled = true;
+      addFromScan([{ name: name.value, store: store.input.value, price: price.value, from: when.a.value, until: when.b.value }]);
+    } }, '写真といっしょに入れる'), cancel];
+}
+
+// ---------- レシート ----------
+/** 読み取った内容を確かめる画面。AIが使えないときも、写真とお店・日付だけは残せる */
+function viewReceiptCheck(my, shot, cancel) {
+  const read = my.read || {}, found = my.found || [], picked = my.picked || new Set();
+  const store = storeField(read.store || '', 'どこで買いましたか？'), total = priceInput(read.total);
+  const date = h('input', { type: 'date', value: read.date || S.today(), max: S.today() });
+  const twin = read.total != null && read.date && S.data.receipts.some(r => r.date === read.date && r.total === read.total);
+  // 名前が同じものは最初から選び、似ているだけのものは選ばずに出す
+  const bought = S.data.items.map(i => ({ i, same: found.some(x => S.sameName(x, i)), near: found.some(x => S.similarName(x, i)) })).filter(m => m.same || m.near);
+  my.clear ||= new Set(bought.filter(m => m.same).map(m => m.i));
+  const box = (set, x, ...body) => h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x), onchange: e => e.target.checked ? set.add(x) : set.delete(x) }), h('span', {}, body));
+  return [shot,
+    my.msg ? h('p', { role: 'alert' }, my.msg) : '',
+    my.retry ? h('button', { className: 'big', onclick: () => runAi(my) }, 'もう一度読み取る') : '',
+    twin ? h('div', { className: 'alert' }, '同じ日・同じ合計のレシートがもうあります。二重になっていないか確かめてください。') : '',
+    store.el, h('label', {}, '買った日', date), my.read && !read.date ? h('p', { className: 'danger' }, '日付が読めませんでした。買った日を確かめてください。') : '',
+    h('label', {}, '合計（円）', total),
+    found.length ? h('h2', {}, '買ったもの') : '',
+    found.map(x => box(picked, x, h('span', { className: 'name' }, x.name), x.detail && h('span', { className: 'sub' }, x.detail), x.price !== null && priceTag(x.price))),
+    bought.length ? h('h2', { className: 'gap' }, '「買うもの」から消すもの') : '',
+    bought.map(({ i }) => box(my.clear, i, h('span', { className: 'name' }, i.name), i.store && h('span', { className: 'sub' }, i.store))),
+    h('button', { className: 'big main sticky', onclick: async e => {
+      const b = e.currentTarget; b.disabled = true;
+      const head = { store: store.input.value, date: date.value || S.today() };
+      if (!await saveReceipt(my, { ...head, total: total.value, text: read.text }, found.filter(x => picked.has(x)).map(x => ({ ...x, ...head })), my.clear)) b.disabled = false;
+    } }, found.length ? '記録する' : 'レシートの写真を残す'), h('p'), cancel].flat();
+}
+async function saveReceipt(my, info, list, clear) {
+  let photo;
+  try { photo = await S.putPhoto(my.full); }
+  catch (e) { console.error(e); alert('レシートの写真を保存できませんでした。iPhoneの空き容量を確かめてください。'); return false; }
+  const D = S.data, before = { items: D.items, history: D.history, receipts: D.receipts };
+  const undo = () => Object.assign(S.data, before);
+  const receipt = S.cleanReceipt({ ...info, photo });
+  let history = [...D.history];
+  for (const x of list) {
+    const rec = S.clean({ ...x, id: '', receipt: receipt.id });
+    // お店で「買った」を押した分は、二重にせずレシートの内容で書きかえる
+    const old = history.findIndex(r => !r.receipt && r.date === rec.date && S.sameName(r, rec));
+    if (old < 0) history.push(rec);
+    else history[old] = { ...rec, id: history[old].id, photo: history[old].photo, store: rec.store || history[old].store, price: rec.price ?? history[old].price };
+  }
+  Object.assign(D, { history, receipts: [...D.receipts, receipt], items: D.items.filter(i => !clear.has(i)) });
+  if (!persist()) { undo(); return false; }
+  if (receipt.store) lastStore = receipt.store;
+  endScan(); query = ''; go('history'); toast('レシートを記録しました', undo);
+  return true;
+}
+function receiptList() {
+  const list = [...S.data.receipts].sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
+  sheet(h('h2', {}, 'とってあるレシート'), h('ul', {}, list.map(r => h('li', { className: 'row' }, h('button', { className: 'body', onclick: () => receiptSheet(r) },
+    h('span', { className: 'where' }, r.store || 'お店の記録なし'), h('span', { className: 'sub' }, `${jpDate(r.date)}　${r.total === null ? '' : '合計 ' + yen(r.total)}`))))), closeButton('とじる'));
+}
+async function receiptSheet(r) {
+  const blob = await S.getPhoto(r.photo).catch(() => null), url = blob && URL.createObjectURL(blob);
+  const goods = S.data.history.filter(x => x.receipt === r.id);
+  sheet(h('h2', {}, r.store || 'お店の記録なし'), h('p', {}, `${jpDate(r.date)}　${r.total === null ? '' : '合計 ' + yen(r.total)}`),
+    url ? h('img', { className: 'shot', src: url, alt: 'レシートの写真', onload: () => URL.revokeObjectURL(url) }) : h('p', {}, '写真が見つかりませんでした。'),
+    goods.length && h('ul', { className: 'goods' }, goods.map(x => h('li', {}, h('span', {}, x.name), h('span', {}, yen(x.price))))),
+    r.text && h('details', {}, h('summary', {}, 'レシートの文字を全部見る'), h('pre', {}, r.text)),
+    blob && h('button', { className: 'big', onclick: () => shareFile(new File([blob], `receipt-${r.date}.jpg`, { type: 'image/jpeg' })) }, '写真を保存・送る'),
+    h('button', { className: 'big danger', onclick: () => remove('receipts', r) }, 'このレシートを消す'), closeButton('とじる'));
+}
+
+// ---------- どこで買った？ ----------
+function viewHistory() {
+  const box = h('div');
+  const input = h('input', { type: 'search', value: query, placeholder: '商品やお店の名前', ariaLabel: '買ったものをさがす', autocomplete: 'off', oninput: () => { query = input.value; fill(); } });
+  const fill = () => {
+    const q = S.norm(query), groups = new Map();
+    for (const r of S.purchases()) {
+      if (q && ![r.name, r.reading, r.detail, r.store].some(v => S.norm(v).includes(q))) continue;
+      const k = S.norm(r.name);
+      groups.has(k) ? groups.get(k).push(r) : groups.set(k, [r]);
+    }
+    box.replaceChildren(groups.size ? h('ul', {}, [...groups.values()].map(g => h('li', { className: 'row' },
+      h('button', { className: 'body', onclick: () => historySheet(g[0].name) },
+        h('span', { className: 'name' }, g[0].name), g[0].detail && h('span', { className: 'sub' }, g[0].detail),
+        h('span', { className: 'where' }, g[0].store || 'お店の記録なし'),
+        h('span', { className: 'sub' }, `${jpDate(g[0].date)}　${yen(g[0].price)}`),
+        g.length > 1 && h('span', { className: 'sub' }, `ほかに${g.length - 1}回`)))))
+      : h('p', { className: 'empty' }, q ? '見つかりませんでした。短い言葉や、ひらがなでもためしてください。' : '「買うもの」で「買った」を押すと、お店と値段がここに残ります。'));
+  };
+  fill();
+  const n = S.data.receipts.length;
+  return [h('div', { className: 'add' }, input), box, n ? h('button', { className: 'big', onclick: receiptList }, `レシートを見る（${n}枚）`) : '', h('button', { className: 'big', onclick: () => editPurchase() }, '前に買ったものを書いておく')];
+}
+function historySheet(name) {
+  const list = S.purchases().filter(r => S.norm(r.name) === S.norm(name));
+  sheet(h('h2', {}, name),
+    h('button', { className: 'big main', onclick: () => {
+      const l = list[0];
+      S.data.items.push(S.clean({ name: l.name, reading: l.reading, detail: l.detail, store: l.store }));
+      if (persist()) { closeSheet(); render(); toast('買うものに入れました'); }
+    } }, 'また買う'),
+    h('ul', {}, list.map(r => h('li', { className: 'row' }, h('button', { className: 'body', onclick: () => editPurchase(r) },
+      h('span', { className: 'where' }, r.store || 'お店の記録なし'), h('span', { className: 'sub' }, `${jpDate(r.date)}　${yen(r.price)}`), r.detail && h('span', { className: 'sub' }, r.detail))))),
+    h('p', { className: 'sub' }, '記録を押すと、直したり消したりできます。'), closeButton('とじる'));
+}
+function editPurchase(r) {
+  const name = h('input', { value: r?.name ?? '', maxLength: 100 }), price = priceInput(r?.price), date = h('input', { type: 'date', value: r?.date ?? S.today(), max: S.today() }), store = storeField(r?.store ?? '');
+  const receipt = r?.receipt && S.data.receipts.find(x => x.id === r.receipt);
+  sheet(h('h2', {}, r ? '記録を直す' : '前に買ったもの'), receipt && h('button', { className: 'big', onclick: () => receiptSheet(receipt) }, 'レシートを見る'), r && photoButton(r),
+    h('label', {}, '商品', name), store.el, h('label', {}, '値段（円）', price), h('label', {}, '買った日', date),
+    h('button', { className: 'big main', onclick: () => {
+      if (!name.value.trim()) return name.focus();
+      const rec = S.clean({ ...r, name: name.value, reading: r && name.value.trim() === r.name ? r.reading : '', store: store.input.value, price: price.value, date: date.value || S.today() });
+      const before = S.data.history;
+      S.data.history = r ? before.map(x => x === r ? rec : x) : [...before, rec];
+      if (!persist()) { S.data.history = before; return; }
+      closeSheet(); render(); toast('記録しました');
+    } }, '記録する'),
+    r && h('button', { className: 'big danger', onclick: () => remove('history', r) }, 'この記録を消す'), closeButton());
+}
+
+// ---------- 設定 ----------
+function settings() {
+  const key = h('input', { type: 'password', placeholder: S.getApiKey() ? '設定ずみ（変えるときだけ入力）' : 'sk-ant-…', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
+  const file = h('input', { type: 'file', hidden: true, onchange: async () => {
+    try {
+      if (!confirm('今のメモと記録を、控えの内容に入れかえます。よろしいですか？')) return;
+      await S.importBackup(file.files[0]); closeSheet(); render(); toast('控えから戻しました');
+    } catch { alert('このファイルからは戻せませんでした。'); }
+  } });
+  const sizes = h('div', { className: 'sizes' }, [['s', 'ふつう', 20], ['m', '大きめ', 27], ['l', '特大', 35]].map(([v, label, px]) => {
+    const sample = h('b', {}, 'あ');
+    sample.style.fontSize = px + 'px';
+    return h('button', { 'aria-pressed': String(S.getSize() === v), onclick: e => {
+      S.setSize(v); applySize();
+      sizes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+    } }, sample, label);
+  }));
+  sheet(h('h2', {}, '文字の大きさ'), sizes,
+    h('label', {}, '写真を読むAIのキー（Claude API）', key),
+    h('p', { className: 'sub' }, 'キーはこのiPhoneの中にだけ保存します。選んだ広告やレシートの写真は、読み取りのためAnthropic社に送られます。'),
+    h('button', { className: 'big main', onclick: () => {
+      const k = key.value.trim();
+      if (!k) return key.focus();
+      if (!/^sk-ant-[\x21-\x7e]+$/.test(k)) return alert('キーは「sk-ant-」で始まります。もう一度確かめてください。');
+      S.setApiKey(k); closeSheet(); toast('キーを保存しました');
+    } }, 'キーを保存'),
+    S.getApiKey() && h('button', { className: 'big danger', onclick: () => { S.setApiKey(''); closeSheet(); toast('キーを消しました'); } }, 'キーを消す'),
+    h('h2', {}, '控え'),
+    h('p', { className: 'sub' }, '機種変更の前などに、メモと記録、レシートや広告の写真をファイルに残せます（AIのキーは入りません）。'),
+    h('button', { className: 'big', onclick: backup }, '控えを作る'), h('button', { className: 'big', onclick: () => file.click() }, '控えから戻す'), file, closeButton('とじる'));
+}
+async function backup() {
+  let f;
+  try { f = new File([await S.exportBackup()], `okaimono-${S.today()}.okaimono`, { type: 'application/octet-stream' }); }
+  catch (e) { console.error(e); return alert('控えを作れませんでした。'); }
+  // 写真をまとめた後は、もう一度押してもらわないとiPhoneの共有画面が開かない
+  sheet(h('h2', {}, '控えができました'), h('p', {}, `大きさは約${Math.max(1, Math.round(f.size / 1e6))}MBです。「ファイル」などに保存してください。`),
+    h('button', { className: 'big main', onclick: () => shareFile(f) }, '保存する'), closeButton('とじる'));
+}
+async function shareFile(f) {
+  if (navigator.canShare?.({ files: [f] })) {
+    try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(f);
+  h('a', { href: url, download: f.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const applySize = () => document.documentElement.dataset.size = S.getSize();
+applySize();
+S.load();
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
+$('#open-settings').addEventListener('click', settings);
+render();
+// 日付が変わってから開き直したとき「今日まで」を正しくする（入力中は触らない）
+let shownDay = S.today();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && shownDay !== S.today()) { shownDay = S.today(); if (tab === 'list') render(); }
+});
+S.prunePhotos().catch(console.error);
+navigator.storage?.persist?.().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
