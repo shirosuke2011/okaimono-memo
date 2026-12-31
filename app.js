@@ -1,7 +1,7 @@
 import * as S from './store.js';
 import { reminders, toIcs, holiday } from './calendar.js';
 import { bouquet, flower } from './flowers.js';
-import { readAd, readReceipt, AiError } from './ai.js';
+import { readAd, readReceipt, AiError, MODEL_NAME } from './ai.js';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -774,6 +774,7 @@ function settings() {
     } }, sample, label);
   }));
   sheet(h('h2', {}, '文字の大きさ'), sizes,
+    h('h2', {}, '写真の読み取り'), h('p', {}, '使っているモデル：', h('b', {}, MODEL_NAME)),
     h('label', {}, '写真を読むAIのキー（Claude API）', key),
     h('p', { className: 'sub' }, 'キーはこのiPhoneの中にだけ保存します。選んだ広告やレシートの写真は、読み取りのためAnthropic社に送られます。'),
     h('button', { className: 'big main', onclick: () => {

@@ -2,6 +2,8 @@
 import { today } from './store.js';
 
 const MODEL = 'claude-sonnet-5-6';
+/** 設定の画面に出す名前。指定から作るので、モデルを変えれば表示も変わる。例: Claude Sonnet 5.6 */
+export const MODEL_NAME = MODEL.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, (_, n, a, b) => `Claude ${n[0].toUpperCase()}${n.slice(1)} ${a}.${b}`);
 const str = description => ({ type: 'string', description });
 const tax = description => ({ type: 'string', enum: ['税込', '税抜', '不明'], description });
 const AD = {
