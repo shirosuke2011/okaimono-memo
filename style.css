@@ -163,13 +163,16 @@ h3{font-size:.9rem;margin:0 0 6px;color:var(--soft)}
 .pic .zoom:not(.in) img{max-height:38vh;object-fit:contain}
 /* 今月の花。文字とボタンの後ろに置き、押す操作のじゃまをしない */
 header{position:relative;overflow:hidden}
+/* アイコンから開くと、iPhoneが時計の下 約35pxまでをぼかし、日付が読みにくくなる。上の端に色の付いた帯を固定しておくと、ぼかしの代わりにその色になる */
+#edge{display:none;position:fixed;z-index:2;inset:0 0 auto;height:calc(8px + env(safe-area-inset-top));background:var(--navy)}
+@media (display-mode:standalone){#edge{display:block}}
 header>*{position:relative}
 #bloom{position:absolute;right:0;bottom:-6px;width:136px;pointer-events:none}
 #bloom svg{display:block;width:100%}
 header .plain{background:var(--navy)}
 #season{display:none;margin:0;line-height:1.35;font-size:min(.8rem,19px);color:color-mix(in srgb,var(--coral) 75%,#fff)}
-body[data-tab=list] #season{display:block}
-body[data-tab=list] header{align-items:flex-start}
+body[data-tab=list] #season:not(:empty){display:block}
+body[data-tab=list] header{align-items:flex-start;padding-bottom:14px}
 body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 /* タイムセールの時刻 */
 .hours{display:inline-block;white-space:nowrap;font-weight:800;font-size:.95rem;font-variant-numeric:tabular-nums;border:2px solid var(--red);color:var(--red);border-radius:8px;padding:0 7px;margin:3px 0}

@@ -1,6 +1,6 @@
 import * as S from './store.js';
 import { reminders, toIcs, holiday } from './calendar.js';
-import { bouquet, flower, flowerName } from './flowers.js';
+import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, AiError } from './ai.js';
 
 const $ = s => document.querySelector(s);
@@ -55,7 +55,7 @@ function decorate() {
   const [, m, d] = S.today().split('-').map(Number);
   document.body.dataset.tab = tab;
   if (bloomed !== m) { $('#bloom').innerHTML = bouquet(m); bloomed = m; }
-  $('#season').textContent = m === 1 && d <= 3 ? '新年おめでとうございます' : `今月の花　${flowerName(m)}`;
+  $('#season').textContent = m === 1 && d <= 3 ? '新年おめでとうございます' : '';
 }
 function go(t) { tab = t; calendar = false; render(); scrollTo(0, 0); }
 
