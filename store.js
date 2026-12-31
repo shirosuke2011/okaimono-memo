@@ -21,20 +21,38 @@ const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
   store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
-  photo: text(r.photo), receipt: text(r.receipt), created: Number(r.created) || Date.now(),
+  photo: text(r.photo), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
 export const cleanReceipt = r => ({
   id: text(r.id) || uid(), store: text(r.store), date: ymd(r.date), total: toPrice(r.total),
   photo: text(r.photo), text: text(r.text, 20000), created: Number(r.created) || Date.now(),
 });
-const cleanAll = d => ({
+/** 撮ったチラシ1枚。found=読み取った商品（空の項目は省いて小さくする）。商品側の ad・pick がここの id を指す */
+export const cleanAd = r => ({
+  id: text(r.id) || uid(), store: text(r.store), from: ymd(r.from), until: ymd(r.until), period: text(r.period),
+  photo: text(r.photo), more: r.more === true, created: Number(r.created) || Date.now(),
+  found: (Array.isArray(r.found) ? r.found : []).map(clean).filter(x => x.name).map(({ id, name, reading, detail, price, tax, from, until }) =>
+    Object.fromEntries(Object.entries({ id, name, reading, detail, price, tax, from, until }).filter(([, v]) => v !== '' && v !== null))),
+});
+/** チラシ一覧ができる前に入れた広告の写真も、一覧に出す */
+function linkOldPhotos(d) {
+  for (const r of [...d.items, ...d.history]) {
+    if (!r.photo || r.ad) continue;
+    let ad = d.ads.find(a => a.photo === r.photo);
+    if (!ad) d.ads.push(ad = cleanAd({ ...r, id: '' }));
+    r.ad = ad.id;
+  }
+  return d;
+}
+const cleanAll = d => linkOldPhotos({
+  ads: (Array.isArray(d?.ads) ? d.ads : []).map(cleanAd),
   items: (Array.isArray(d?.items) ? d.items : []).map(clean).filter(x => x.name),
   history: (Array.isArray(d?.history) ? d.history : []).map(clean).filter(x => x.name && x.date),
   receipts: (Array.isArray(d?.receipts) ? d.receipts : []).map(cleanReceipt).filter(x => x.date),
 });
 
-export let data = { items: [], history: [], receipts: [] };
+export let data = { items: [], history: [], receipts: [], ads: [] };
 let broken = false;
 export function load() {
   const raw = localStorage.getItem(KEY);
@@ -133,7 +151,7 @@ export async function getPhoto(id) {
   const buf = await photos('readonly', s => s.get(id));
   return buf && new Blob([buf], { type: 'image/jpeg' });
 }
-const usedPhotos = () => new Set([...data.items, ...data.history, ...data.receipts].map(r => r.photo).filter(Boolean));
+const usedPhotos = () => new Set([...data.items, ...data.history, ...data.receipts, ...data.ads].map(r => r.photo).filter(Boolean));
 /** どこからも使われていない写真を消す（起動時だけ。取り消し操作とぶつからないように） */
 export async function prunePhotos() {
   if (broken) return; // メモを読めなかったときは、写真まで消さない

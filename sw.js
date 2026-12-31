@@ -1,5 +1,5 @@
 // 電波がないお店の中でも開けるように、画面のファイルを保存しておく
-const CACHE = 'okaimono-v17';
+const CACHE = 'okaimono-v19';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'ai.js', 'calendar.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
