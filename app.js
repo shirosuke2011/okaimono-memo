@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v44';
+const VERSION = 'v45';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -341,11 +341,23 @@ function newItem(value) {
       closeSheet(); render(); toast(`「${rec.name}」を入れました`);
     } }, '買うものに入れる'), closeButton());
 }
+/** 通販の検索結果を開くボタン。アプリは値段を読み取らず、押したときに商品名とメモで検索するだけ */
+const NET_SHOPS = [['Amazon', q => `https://www.amazon.co.jp/s?k=${q}`], ['ヨドバシ', q => `https://www.yodobashi.com/?word=${q}`]];
+function netShops(name, detail) {
+  const links = NET_SHOPS.map(([shop, url]) => {
+    const a = h('a', { className: 'big', target: '_blank', rel: 'noopener noreferrer', ariaLabel: `${shop}で探す` }, shop);
+    // 直している途中の名前でも探せるように、押すたびに作り直す
+    const set = () => { a.href = url(encodeURIComponent(`${name.value} ${detail.value}`.replace(/\s+/g, ' ').trim())); };
+    set(); for (const f of [name, detail]) f.addEventListener('input', set);
+    return a;
+  });
+  return h('div', { className: 'net' }, h('p', { className: 'sub' }, 'ネットのお店で値段を見る'), h('div', { className: 'pair' }, links));
+}
 function editItem(i) {
   const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceField('値段（円）', i.price, i.tax) }, when = periodField(i.from, i.until), time = hoursField(i.start, i.end);
   const store = storeField(i.store), pic = picField(i.pic);
   sheet(h('h2', {}, i.name), pic.el, i.photo && h('p', { className: 'sub' }, `${jpDay(dayOf(i.created))}に入れた広告` + (i.period ? `。広告の表記「${i.period}」` : '')), adButton(i),
-    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), store.el, f.price.el, when.el, time.el,
+    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), netShops(f.name, f.detail), store.el, f.price.el, when.el, time.el,
     h('button', { className: 'big main', onclick: async e => {
       const b = e.currentTarget;
       if (!f.name.value.trim()) return f.name.focus();
