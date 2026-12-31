@@ -1,7 +1,7 @@
 // 広告やレシートの写真を読み取る（Claude API）
 import { today } from './store.js';
 
-const MODEL = 'claude-opus-5-6';
+const MODEL = 'claude-sonnet-5-6';
 const str = description => ({ type: 'string', description });
 const tax = description => ({ type: 'string', enum: ['税込', '税抜', '不明'], description });
 const AD = {
