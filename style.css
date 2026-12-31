@@ -145,3 +145,26 @@ h3{font-size:.9rem;margin:0 0 6px;color:var(--soft)}
 .zoom button{display:block;width:100%;border:0;padding:0;background:none}
 .zoom.in button{width:280%}
 .zoom img{display:block;width:100%}
+/* 消す前の確認に出す商品 */
+.target{background:var(--card);border:2px solid var(--red);border-radius:16px;padding:10px 14px;margin:8px 0 14px;overflow-wrap:anywhere}
+.target strong{display:block;font-size:min(1.35rem,7vw);line-height:1.35}
+.target span{display:block}
+.big.danger:disabled{opacity:.4}
+/* 自分で付けた商品の写真 */
+.thumb{float:left;width:min(4rem,84px);height:min(4rem,84px);object-fit:cover;border-radius:10px;margin:2px 12px 6px 0;background:var(--line)}
+.thumb~.deal,.thumb~.last{clear:both}
+:root[data-size="l"] .thumb{float:none;display:block}
+.addpic{display:block;width:100%;margin:-6px 0 16px;border:2px solid var(--edge);border-radius:99px;background:var(--card);font-weight:700;font-size:min(.95rem,5.3vw)}
+.pic{margin-bottom:8px}
+.pic .zoom{max-height:38vh}
+.pic .zoom:not(.in) img{max-height:38vh;object-fit:contain}
+/* 今月の花。文字とボタンの後ろに置き、押す操作のじゃまをしない */
+header{position:relative;overflow:hidden}
+header>*{position:relative}
+#bloom{position:absolute;right:0;bottom:-6px;width:190px;pointer-events:none}
+#bloom svg{display:block;width:100%}
+header .plain{background:var(--navy)}
+#season{display:none;margin:4px 0 0;font-size:min(.8rem,19px);color:color-mix(in srgb,var(--coral) 75%,#fff)}
+body[data-tab=list] #season{display:block}
+body[data-tab=list] header{align-items:flex-start;min-height:calc(158px + env(safe-area-inset-top))}
+body:not([data-tab=list]) #bloom{width:120px;bottom:-14px;opacity:.55}

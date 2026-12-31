@@ -18,10 +18,11 @@ export const toPrice = v => {
 };
 /** 値段の税: in=税込み、ex=税抜き、空=分からない（前からある記録もここ） */
 const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r.tax : '';
+/** photo=元のチラシの写真、pic=自分で付けた商品の写真 */
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
   store: text(r.store), price: toPrice(r.price), tax: taxOf(r), from: ymd(r.from), until: ymd(r.until), period: text(r.period), date: ymd(r.date),
-  photo: text(r.photo), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
+  photo: text(r.photo), pic: text(r.pic), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
 export const cleanReceipt = r => ({
@@ -151,7 +152,7 @@ export async function getPhoto(id) {
   const buf = await photos('readonly', s => s.get(id));
   return buf && new Blob([buf], { type: 'image/jpeg' });
 }
-const usedPhotos = () => new Set([...data.items, ...data.history, ...data.receipts, ...data.ads].map(r => r.photo).filter(Boolean));
+const usedPhotos = () => new Set([...data.items, ...data.history, ...data.receipts, ...data.ads].flatMap(r => [r.photo, r.pic]).filter(Boolean));
 /** どこからも使われていない写真を消す（起動時だけ。取り消し操作とぶつからないように） */
 export async function prunePhotos() {
   if (broken) return; // メモを読めなかったときは、写真まで消さない
