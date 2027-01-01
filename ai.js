@@ -1,5 +1,5 @@
 // 広告・レシート・商品の写真を読み取る（Claude API）
-import { today } from './store.js';
+import { today, KINDS } from './store.js';
 
 const MODEL = 'claude-sonnet-5-6';
 /** 設定の画面に出す名前。指定から作るので、モデルを変えれば表示も変わる。例: Claude Sonnet 5.6 */
@@ -87,7 +87,10 @@ const withImage = async (jpeg, prompt) => [
 async function readImage(jpeg, apiKey, { prompt, ...rest }) {
   const out = await ask(apiKey, { ...rest, content: await withImage(jpeg, prompt) });
   if (!Array.isArray(out?.items)) throw new AiError(FAILED);
-  for (const x of out.items) x.tax = { 税込: 'in', 税抜: 'ex' }[x.tax] || '';
+  for (const x of out.items) {
+    x.tax = { 税込: 'in', 税抜: 'ex' }[x.tax] || '';
+    x.kind = Object.keys(KINDS).find(k => KINDS[k] === x.kind) || '';
+  }
   return out;
 }
 
@@ -112,7 +115,7 @@ const RECEIPT = {
       type: 'array', description: '買った商品。レジ袋・値引き・ポイント・小計・税の行は入れない。同じ商品が同じ値段で何行にも分かれていたら、1つにまとめてqtyを合わせた数にする',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['name', 'reading', 'detail', 'qty', 'price', 'tax'],
+        required: ['name', 'reading', 'detail', 'qty', 'price', 'tax', 'kind'],
         properties: {
           name: str('ふだんの呼び方の短い商品名。例: しょうゆ、豚こま切れ肉。略されていて分からなければ印字のまま'),
           reading: str('nameの読みをひらがなで。分からなければ空文字'),
@@ -120,6 +123,7 @@ const RECEIPT = {
           qty: { type: 'integer', description: '買った個数。「2コ×単198」「2点」「@198×2」などの印字から読む。個数の印字がなければ1。グラムなどの量り売りも1' },
           price: { anyOf: [{ type: 'integer' }, { type: 'null' }], description: '1個あたりの円。qtyが2以上のとき、行の右端の金額は全部の個数の合計なので、そのまま入れず、印字された単価を入れる。単価の印字がないときや、値引き・まとめ値引きがあるときは、値引き後の合計をqtyで割って四捨五入する' },
           tax: tax('priceに書いた値段が税込か税抜か。小計に消費税を足して合計にしているレシート（外税）なら税抜、内税・税込と印字されていれば税込。税の分は計算しなおさず、判断できなければ不明'),
+          kind: { type: 'string', enum: [...Object.values(KINDS), '不明'], description: '家計簿の種類。お酒・お菓子・そうざいは食べもの・飲みもの。洗剤・紙製品・歯みがき・シャンプー・台所用品は日用品。薬・サプリ・化粧品は薬・化粧品。本・花・電池・ペット用品など、どれでもなければその他。略された商品名で何か分からなければ不明' },
         },
       },
     },

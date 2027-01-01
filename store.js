@@ -21,12 +21,14 @@ export const toPrice = v => {
 const taxOf = r => toPrice(r.price) !== null && ['in', 'ex'].includes(r.tax) ? r.tax : '';
 /** 買った個数。書いていない・おかしな数は1個とみなす（前からある記録もここ） */
 const qtyOf = v => Number.isInteger(v) && v >= 1 && v <= 99 ? v : 1;
+/** 家計簿の種類。空=まだ分けていない（前からある記録もここ） */
+export const KINDS = { food: '食べもの・飲みもの', daily: '日用品', care: '薬・化粧品', wear: '服・くつ', other: 'その他' };
 /** タイムセールの時間帯。例: 16:00〜18:00 */
 export const hours = r => r.start || r.end ? `${r.start}〜${r.end}` : '';
 /** start・end=売り出しの時刻（売り出し日の毎日に共通）。price=1個の値段、qty=買った個数。photo=元のチラシの写真、pic=自分で付けた商品の写真 */
 export const clean = r => ({
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
-  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), qty: qtyOf(r.qty), from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
+  store: text(r.store), price: toPrice(r.price), tax: taxOf(r), qty: qtyOf(r.qty), kind: Object.hasOwn(KINDS, r.kind) ? r.kind : '', from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
   photo: text(r.photo), pic: text(r.pic), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
@@ -128,6 +130,37 @@ const keys = r => [norm(r.name), norm(r.reading)].filter(Boolean);
 /** 漢字とひらがなのちがい（卵・たまご）も、読みがあれば同じとみなす */
 export const sameName = (a, b) => keys(a).some(k => keys(b).includes(k));
 export const similarName = (a, b) => keys(a).some(k => keys(b).some(m => k.length >= 2 && m.length >= 2 && (k.includes(m) || m.includes(k))));
+
+/** 同じ名前のものを前にどの種類に入れたか。なければ空 */
+export const kindBefore = r => purchases().find(p => p.kind && sameName(p, r))?.kind || '';
+
+/**
+ * 1か月に使った金額。month は YYYY-MM。
+ * レシートがある分は「支払った合計」を使い、その商品の値段は内訳にだけ使う（二重に足さない）。
+ * rest=レシートの合計と商品の値段の差（消費税・値引き・レジ袋など）。lines=内訳の1行ずつ
+ */
+export function spending(month) {
+  const out = { total: 0, rest: 0, lines: [], stores: new Map(), noPrice: 0, exTax: 0 };
+  const pay = (store, yen) => { out.total += yen; out.stores.set(store, (out.stores.get(store) || 0) + yen); };
+  const line = rec => { const cost = rec.price * rec.qty; out.lines.push({ kind: rec.kind, name: rec.name, date: rec.date, cost, rec }); return cost; };
+  const ids = new Set(data.receipts.map(r => r.id));
+  for (const receipt of data.receipts) {
+    if (!receipt.date.startsWith(month)) continue;
+    const goods = data.history.filter(r => r.receipt === receipt.id && r.price !== null);
+    if (receipt.total === null && !goods.length) { out.noPrice++; continue; }
+    const sum = goods.reduce((n, r) => n + line(r), 0), total = receipt.total ?? sum;
+    if (goods.length) out.rest += total - sum;
+    else out.lines.push({ kind: '', name: 'レシート（商品の記録なし）', date: receipt.date, cost: total, receipt });
+    pay(receipt.store, total);
+  }
+  for (const r of data.history) {
+    if (!r.date.startsWith(month) || ids.has(r.receipt)) continue;
+    if (r.price === null) { out.noPrice++; continue; }
+    if (r.tax === 'ex') out.exTax++;
+    pay(r.store, line(r));
+  }
+  return out;
+}
 
 /** よく使う順のお店 */
 export function stores() {
