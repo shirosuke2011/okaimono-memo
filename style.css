@@ -225,3 +225,13 @@ body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 .ticketActions .basket{background:var(--paper);border-bottom:2px solid white}
 .ticketActions .basket[aria-pressed=true]{background:var(--navy);color:white}
 #sheet select{display:block;width:100%;min-height:54px;background:white;color:var(--navy);font:inherit;border:1.5px solid var(--edge);border-radius:14px;padding:6px 12px}
+
+/* 底値帳 */
+.priceHint{display:block;clear:both;width:fit-content;max-width:100%;margin:6px 0;padding:4px 10px;border-radius:10px;background:var(--pale);color:var(--navy);font-size:.8rem;font-weight:700;overflow-wrap:anywhere}
+.bookName{display:block;max-width:100%;border:0;background:transparent;font-weight:700;text-align:left;padding:0 4px;overflow-wrap:anywhere}
+.priceCard{background:var(--card);border-radius:16px;padding:14px 16px;margin:6px 0 20px;overflow-wrap:anywhere}
+.priceCard strong{display:block;font-size:1.2rem;color:var(--red);margin:6px 0}
+.priceStats,.shopLow{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;padding:10px 0;font-size:.86rem}
+.priceCard details{margin:0;border-top:2px dashed var(--line)}
+.priceCard summary{cursor:pointer;padding:12px 0 6px;font-size:.86rem;font-weight:700}
+.shopLow{border-top:1px solid var(--line)}

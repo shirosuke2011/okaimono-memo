@@ -254,3 +254,28 @@ export function aisleOf(item) {
   if (item.aisle) return item.aisle;
   return aisles.find(([, pattern]) => pattern.test(norm(item.name)))?.[0] || 'その他';
 }
+
+// 容量の小数点を残して比較する。商品名とメモが異なるものはまとめない。
+export const priceName = value => norm(value).replace(/(\d+(?:\.\d+)?)\s*(kg|l)(?![a-z])/g,
+  (_, amount, unit) => Math.round(Number(amount) * 1e6) / 1000 + (unit === 'kg' ? 'g' : 'ml'));
+export function priceKey(item) {
+  const name = priceName(item.name), detail = priceName(item.detail);
+  return JSON.stringify([name, detail === name ? '' : detail, item.tax || '']);
+}
+
+// 1件につき1個の値段を1回集計。直近・同額の最安値は新しい記録を優先。
+export function priceBook(records = purchases()) {
+  const groups = new Map();
+  for (const r of records) {
+    if (r.price === null) continue;
+    const key = priceKey(r);
+    if (!groups.has(key)) groups.set(key, { last: r, low: r, sum: 0, count: 0, stores: new Map() });
+    const g = groups.get(key);
+    g.sum += r.price;
+    g.count++;
+    if (r.price < g.low.price) g.low = r;
+    const shop = norm(r.store);
+    if (shop && (!g.stores.has(shop) || r.price < g.stores.get(shop).price)) g.stores.set(shop, r);
+  }
+  return groups;
+}
