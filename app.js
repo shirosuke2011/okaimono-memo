@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v49';
+const VERSION = 'v49.1';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -149,7 +149,7 @@ function thumb(id) {
   return img;
 }
 /** 商品に付ける自分の写真。store() を呼ぶまで端末には保存しない。onphoto: 写真が決まった・はずれたときに呼ぶ */
-function picField(id = '', done = 'これでよい', onphoto) {
+function picField(id = '', done = 'これでよい', onphoto, onbatch, initial) {
   let blob = null, now = id, turn = 0, work = Promise.resolve();
   const view = h('div'), say = h('p', { role: 'status' }), tools = h('div');
   const tell = (msg = '', bad) => { say.textContent = msg; say.className = bad ? 'danger' : 'sub'; say.hidden = !msg; };
@@ -157,11 +157,19 @@ function picField(id = '', done = 'これでよい', onphoto) {
     tell('写真を準備しています…');
     try {
       const b = await shrink(file, true);
-      if (my !== turn) return;
+      if (my !== turn || !view.isConnected || !$('#sheet').open) return;
       blob = b; now = ''; draw(); tell(`「${done}」を押すと、この写真が付きます。`); onphoto?.(b);
     } catch { if (my === turn) tell('この写真は開けませんでした。別の写真をためしてください。', true); }
   };
-  const input = capture => { const el = h('input', { type: 'file', accept: 'image/*', capture, hidden: true, onchange: () => { const f = el.files[0]; if (f) work = take(f, ++turn); el.value = ''; } }); return el; };
+  const input = capture => {
+    const el = h('input', { type: 'file', accept: 'image/*', capture, multiple: !!onbatch && !capture, hidden: true, onchange: () => {
+      const files = Array.from(el.files);
+      el.value = '';
+      if (files.length > 1 && onbatch) return onbatch(files);
+      if (files.length) work = take(files[0], ++turn);
+    } });
+    return el;
+  };
   const cam = input('environment'), lib = input();
   const b = (label, onclick) => h('button', { type: 'button', className: 'big', onclick }, label);
   const draw = () => {
@@ -176,6 +184,7 @@ function picField(id = '', done = 'これでよい', onphoto) {
         id && now !== id && b('元の写真にもどす', () => { turn++; blob = null; now = id; draw(); tell(); })].filter(Boolean));
   };
   draw(); tell();
+  if (initial) work = take(initial, ++turn);
   return {
     el: h('div', { className: 'pic' }, h('h3', {}, '自分の写真'), view, say, tools, cam, lib),
     /** 保存して写真の番号を返す。失敗したら知らせて null を返す（前の写真はそのまま） */
@@ -392,8 +401,14 @@ function openCalendar(ics) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 /** 商品の写真から新しく入れる */
-function newItem(value) {
+function newItem(value, batch, memo = '', shop = storeFilter) {
+  const advance = () => {
+    turn++;
+    if (batch && nextPhoto(batch)) newItem('', batch, '', store.input.value);
+    else closeSheet();
+  };
   const name = h('input', { value, placeholder: '例：しょうゆ', maxLength: 100 }), detail = h('input', { placeholder: 'メーカーや大きさなど' });
+  detail.value = memo;
   let read = null, turn = 0;
   const say = h('p', { role: 'status', hidden: true }), again = h('button', { type: 'button', className: 'big', hidden: true }, '写真から名前を読む');
   const tell = (msg, cls = 'sub') => { say.textContent = msg; say.className = cls; say.hidden = !msg; };
@@ -419,25 +434,31 @@ function newItem(value) {
   let shot = null;
   again.addEventListener('click', () => shot && readName(shot));
   // 名前がまだないときだけ、すぐ読む。もう書いてあれば、たのまれたときだけ読む（料金がかかるため）
-  const store = storeField(storeFilter), pic = picField('', '買うものに入れる', b => {
+  const store = storeField(shop), pic = picField('', '買うものに入れる', b => {
     shot = b; turn++; tell(''); again.hidden = true;
     if (b && !name.value.trim()) readName(b); else if (b && S.getApiKey()) again.hidden = false;
-  });
+  }, batch ? null : files => {
+    turn++;
+    newItem(name.value, { files, index: 0 }, detail.value, store.input.value);
+  }, batch?.files[batch.index]);
   const fields = [h('label', {}, 'ほしいもの', name), h('label', {}, 'メモ', detail)];
   sheet(h('h2', {}, '商品の写真から入れる'),
+    batch ? progress(batch) : h('p', { className: 'sub' }, '写真は複数選べます。1枚につき1商品ずつ入れます。'),
     pic.el, say, again, ...fields, store.el,
     h('button', { className: 'big main', onclick: async e => {
       const b = e.currentTarget;
       if (!name.value.trim()) return name.focus();
       b.disabled = true;
       const id = await pic.store();
+      if (!b.isConnected || !$('#sheet').open) return;
       if (id === null) return void (b.disabled = false);
       const rec = S.clean({ name: name.value, reading: read && name.value.trim() === read.name.trim() ? read.reading : '', detail: detail.value, store: store.input.value, pic: id });
       S.data.items.push(rec);
       if (!persist()) { S.data.items = S.data.items.filter(x => x !== rec); b.disabled = false; return; }
-      turn++;
-      closeSheet(); render(); toast(`「${rec.name}」を入れました`);
-    } }, '買うものに入れる'), closeButton());
+      render(); advance(); toast(`「${rec.name}」を入れました`);
+    } }, '買うものに入れる'),
+    batch && h('button', { className: 'big', onclick: advance }, 'この写真を飛ばす'),
+    closeButton(batch ? 'ここで終了' : 'やめる'));
 }
 /** 通販の検索結果を開くボタン。アプリは値段を読み取らず、押したときに商品名とメモで検索するだけ */
 const NET_SHOPS = [['Amazon', q => `https://www.amazon.co.jp/s?k=${q}`], ['ヨドバシ', q => `https://www.yodobashi.com/?word=${q}`]];
@@ -514,14 +535,32 @@ async function shrink(file, small) {
     return { full: await make(2576, 3.6e6, .85), keep: await make(1600, 1.6e6, .7) };
   } finally { URL.revokeObjectURL(url); }
 }
-async function startScan(file, kind) {
-  if (!file) return;
-  const my = scan = { state: 'wait', kind };
+// 選んだ順に1枚だけ展開する。残りの写真は順番が来るまで送信しない。
+function progress(batch) {
+  return h('p', { className: 'plan', role: 'status' }, '写真 ' + (batch.index + 1) + ' / ' + batch.files.length + '枚');
+}
+function nextPhoto(batch) {
+  batch.files[batch.index] = null;
+  return ++batch.index < batch.files.length;
+}
+async function startScan(batch, kind) {
+  const my = scan = { state: 'wait', kind, batch };
   render();
-  try { Object.assign(my, await shrink(file)); }
-  catch { if (scan === my) { scan = null; render(); toast('この写真は開けませんでした'); } return; }
+  scrollTo(0, 0);
+  try { Object.assign(my, await shrink(batch.files[batch.index])); }
+  catch {
+    if (scan === my) { my.state = 'failed'; render(); }
+    return;
+  }
+  if (scan !== my) return;
   my.url = URL.createObjectURL(my.keep);
-  if (scan === my) runAi(my);
+  runAi(my);
+}
+function advanceScan(my, destination) {
+  if (scan !== my) return;
+  endScan();
+  if (my.batch && nextPhoto(my.batch)) startScan(my.batch, my.kind);
+  else go(destination);
 }
 async function runAi(my) {
   if (!S.getApiKey()) { my.state = 'manual'; return render(); }
@@ -563,6 +602,7 @@ async function keepAd(my) {
   const old = my.saved, D = S.data, before = { ads: D.ads, items: D.items };
   try {
     const photo = old?.photo || await S.putPhoto(my.full);
+    if (scan !== my) return;
     const own = x => my.own.has(x) ? x : { ...x, from: '', until: '' };
     const ad = S.cleanAd({ ...my.ad, id: old?.id, created: old?.created, store: my.store, photo, more: my.more, found: my.found.map(own) });
     D.ads = old ? D.ads.map(a => a === old ? ad : a) : [...D.ads, ad];
@@ -609,7 +649,7 @@ function applyPick(my, store, dated) {
   D.items = [...items, ...recs];
   const undo = () => Object.assign(S.data, before);
   if (!persist()) { undo(); return false; }
-  endScan(); storeFilter = ''; go('list');
+  storeFilter = ''; advanceScan(my, 'list');
   toast([recs.length && `${recs.length}つ入れました`, removed && `${removed}つ消しました`].filter(Boolean).join('、') + (my.lost ? '（写真は保存できませんでした）' : '') || 'チラシを直しました', my.was ? undo : undefined);
   if (recs.length) remindSheet(recs);
   return true;
@@ -624,15 +664,19 @@ async function addFromScan(list) {
   if (ad && !my.saved) S.data.ads = [...ads, ad];
   S.data.items.push(...recs);
   if (!persist()) { S.data.ads = ads; S.data.items = S.data.items.filter(x => !recs.includes(x)); return; }
-  endScan(); storeFilter = ''; go('list');
+  storeFilter = ''; advanceScan(my, 'list');
   toast(`${recs.length}つ入れました` + (photo ? '' : '（写真は保存できませんでした）'));
   remindSheet(recs);
 }
 function viewScan() {
   if (!scan) {
-    const pick = (kind, capture) => h('input', { type: 'file', accept: 'image/*', capture, hidden: true, onchange: e => startScan(e.target.files[0], kind) });
+    const pick = (kind, capture) => h('input', { type: 'file', accept: 'image/*', capture, multiple: !capture, hidden: true, onchange: e => {
+      const files = Array.from(e.target.files);
+      if (files.length) startScan({ files, index: 0 }, kind);
+    } });
     const cam = pick('ad', 'environment'), lib = pick('ad'), rcam = pick('receipt', 'environment'), rlib = pick('receipt');
     return [
+      h('p', { className: 'sub' }, '「写真から選ぶ」で複数枚を選べます。チラシとレシートは別々に選び、1枚ずつ確認してください。'),
       h('section', { className: 'panel ad' }, h('div', { className: 'lead' }, svg(art.flyer), h('h2', {}, '広告から、ほしいものを入れる')),
         h('div', { className: 'pair' }, h('button', { className: 'big main', onclick: () => cam.click() }, 'チラシを撮る'),
           h('button', { className: 'big', onclick: () => lib.click() }, '写真から選ぶ')),
@@ -648,8 +692,22 @@ function viewScan() {
     ];
   }
   const my = scan;
-  const shot = my.url && h('img', { className: 'shot', src: my.url, alt: '選んだ写真' });
-  const cancel = h('button', { className: 'big', onclick: () => { const kept = my.saved && !my.was && my.state === 'pick'; endScan(); render(); if (kept) toast('チラシは「撮ったチラシを見る」に残しました'); } }, 'やめる');
+  const many = my.batch?.files.length > 1;
+  const shot = h('div', {}, many && progress(my.batch),
+    many && my.saved && h('p', { className: 'sub' }, '読み取ったチラシは飛ばしても一覧に残ります。'),
+    my.url && h('img', { className: 'shot', src: my.url, alt: '選んだ写真' }));
+  const cancel = h('div', {},
+    many && my.state !== 'wait' && h('button', { className: 'big', onclick: () => {
+      if (!my.saving) advanceScan(my, 'scan');
+    } }, 'この写真を飛ばす'),
+    h('button', { className: 'big', onclick: () => {
+      if (my.saving || (many && !confirm('残りの写真の確認をやめますか？ 保存済みの記録は残ります。'))) return;
+      const kept = my.saved && !my.was && my.state === 'pick';
+      endScan(); render();
+      if (kept) toast('チラシは「撮ったチラシを見る」に残しました');
+    } }, many ? 'ここで終了' : 'やめる'));
+  if (my.state === 'failed') return [shot, h('p', { role: 'alert' }, 'この写真は開けませんでした。'), cancel];
+  if (my.saving) return [shot, h('p', { role: 'status' }, '保存しています…')];
   if (my.state === 'wait') return [shot || '', h('div', { className: 'wait', role: 'status' }, '写真を読んでいます。1分ほどかかることがあります。'), cancel];
 
   if (my.kind === 'receipt') return viewReceiptCheck(my, shot, cancel);
@@ -691,11 +749,13 @@ function viewScan() {
     my.retry ? h('button', { className: 'big', onclick: () => runAi(my) }, 'もう一度読み取る') : '',
     h('h2', {}, '自分で書いて入れる'),
     h('label', {}, 'ほしいもの', name), store.el, price.el, when.el, time.el,
-    h('button', { className: 'big main', onclick: e => {
+    h('button', { className: 'big main', onclick: async e => {
       if (!name.value.trim()) return name.focus();
-      if (!when.ok() || !time.ok()) return;
-      e.currentTarget.disabled = true;
-      addFromScan([{ name: name.value, store: store.input.value, ...price.values, from: when.a.value, until: when.b.value, ...time.values }]);
+      if (!when.ok() || !time.ok() || my.saving) return;
+      const button = e.currentTarget;
+      button.disabled = my.saving = true;
+      try { await addFromScan([{ name: name.value, store: store.input.value, ...price.values, from: when.a.value, until: when.b.value, ...time.values }]); }
+      finally { button.disabled = my.saving = false; if (scan === my && !button.isConnected) render(); }
     } }, '写真といっしょに入れる'), cancel];
 }
 
@@ -765,7 +825,10 @@ function viewReceiptCheck(my, shot, cancel) {
     h('button', { className: 'big main sticky', onclick: async e => {
       const b = e.currentTarget; b.disabled = true;
       const head = { store: store.input.value, date: date.value || S.today() };
-      if (!await saveReceipt(my, { ...head, total: total.value, text: read.text }, found.filter(x => picked.has(x)).map(x => ({ ...x, ...head })), my.clear)) b.disabled = false;
+      if (my.saving) return;
+      my.saving = true;
+      try { await saveReceipt(my, { ...head, total: total.value, text: read.text }, found.filter(x => picked.has(x)).map(x => ({ ...x, ...head })), my.clear); }
+      finally { my.saving = b.disabled = false; if (scan === my && !b.isConnected) render(); }
     } }, found.length ? '記録する' : 'レシートの写真を残す'), h('p'), cancel].flat(2);
 }
 async function saveReceipt(my, info, list, clear) {
@@ -791,7 +854,7 @@ async function saveReceipt(my, info, list, clear) {
   Object.assign(D, { history, receipts: [...D.receipts, receipt], items: D.items.filter(i => !clear.has(i)) });
   if (!persist()) { undo(); return false; }
   if (receipt.store) lastStore = receipt.store;
-  endScan(); query = ''; go('history'); toast('レシートを記録しました', undo);
+  query = ''; advanceScan(my, 'history'); toast('レシートを記録しました', undo);
   return true;
 }
 const receiptRow = (r, extra) => h('li', { className: 'row paper' }, h('button', { className: 'body', onclick: () => receiptSheet(r) },
