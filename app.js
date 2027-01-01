@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v47';
+const VERSION = 'v48';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -43,6 +43,12 @@ const titles = { list: '買うもの', scan: '写真で入れる', history: 'ど
 function persist() {
   try { S.save(); return true; }
   catch { alert('保存できませんでした。iPhoneの空き容量を確かめてください。'); return false; }
+}
+function addItem(fields) {
+  S.data.items.push(S.clean(fields));
+  if (persist()) return true;
+  S.data.items.pop();
+  return false;
 }
 function render() {
   $('#title').textContent = calendar === 'money' ? '家計簿' : titles[tab];
@@ -88,7 +94,7 @@ const closeButton = (label = 'やめる') => h('button', { className: 'big', onc
 function storeField(value, label = 'お店') {
   const input = h('input', { value, placeholder: 'お店の名前', autocomplete: 'off', maxLength: 100 });
   const names = S.stores().slice(0, 6);
-  const btns = names.map(n => h('button', { type: 'button', onclick: () => { input.value = n; mark(); } }, n));
+  const btns = names.map(n => h('button', { type: 'button', onclick: () => { input.value = n; input.dispatchEvent(new Event('input')); } }, n));
   const mark = () => btns.forEach((b, i) => b.setAttribute('aria-pressed', names[i] === input.value.trim()));
   input.addEventListener('input', mark);
   mark();
@@ -228,8 +234,7 @@ function viewList() {
     e.preventDefault();
     const name = input.value.trim();
     if (!name) return input.focus();
-    S.data.items.push(S.clean({ name, store: storeFilter }));
-    if (persist()) { render(); toast(`「${name}」を入れました`); }
+    if (addItem({ name, store: storeFilter })) { render(); $('#main .add input').focus(); toast(`「${name}」を入れました`); }
   };
   const chip = (label, v) => h('button', { 'aria-pressed': String(storeFilter === v), onclick: () => { storeFilter = v; render(); } }, label);
 
@@ -643,26 +648,40 @@ function viewReceiptCheck(my, shot, cancel) {
   const read = my.read || {}, found = my.found || [], picked = my.picked || new Set();
   const store = storeField(read.store || '', 'どこで買いましたか？'), total = priceInput(read.total);
   const date = h('input', { type: 'date', value: read.date || S.today(), max: S.today() });
-  const twin = read.total != null && read.date && S.data.receipts.some(r => r.date === read.date && r.total === read.total);
+  const warning = h('div', { className: 'alert', role: 'status' }, '同じ日・同じ合計のレシートがあります。');
+  const updateWarning = () => {
+    warning.hidden = !S.hasReceipt(date.value || S.today(), total.value);
+  };
+  date.oninput = total.oninput = updateWarning;
+  updateWarning();
   // 名前が同じものは最初から選び、似ているだけのものは選ばずに出す
   const bought = S.data.items.map(i => ({ i, same: found.some(x => S.sameName(x, i)), near: found.some(x => S.similarName(x, i)) })).filter(m => m.same || m.near);
-  my.clear ||= new Set(bought.filter(m => m.same).map(m => m.i));
+  my.clear ||= new Set(bought.filter(m => m.same && S.compatibleStore(m.i, read)).map(m => m.i));
   const box = (set, x, ...body) => h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x), onchange: e => e.target.checked ? set.add(x) : set.delete(x) }), h('span', {}, body));
   // 1枚のレシートの税の書き方はふつう同じなので、まとめて直せるようにする
   const same = found.length && found.every(x => x.tax === found[0].tax) ? found[0].tax : '';
+  const clearRows = bought.map(({ i }) => box(my.clear, i, h('span', { className: 'name' }, i.name), i.store && h('span', { className: 'sub' }, i.store)));
+  store.input.addEventListener('input', () => {
+    bought.forEach(({ i }, index) => {
+      if (!S.compatibleStore(i, { store: store.input.value })) {
+        my.clear.delete(i);
+        clearRows[index].querySelector('input').checked = false;
+      }
+    });
+  });
   const goods = h('div'), taxes = taxButtons(same, v => { for (const x of found) if (x.price !== null) x.tax = v; fillGoods(); });
   const fillGoods = () => goods.replaceChildren(...found.map(x => box(picked, x, h('span', { className: 'name' }, x.name), x.detail && h('span', { className: 'sub' }, x.detail), x.price !== null ? priceTag(x.price, x.tax, x.qty) : x.qty > 1 && h('span', { className: 'sub' }, `${x.qty}個`), x.kind && h('span', { className: 'sub' }, S.KINDS[x.kind]))));
   fillGoods();
   return [shot,
     my.msg ? h('p', { role: 'alert' }, my.msg) : '',
     my.retry ? h('button', { className: 'big', onclick: () => runAi(my) }, 'もう一度読み取る') : '',
-    twin ? h('div', { className: 'alert' }, '同じ日・同じ合計のレシートがもうあります。二重になっていないか確かめてください。') : '',
+    warning,
     store.el, h('label', {}, '買った日', date), my.read && !read.date ? h('p', { className: 'danger' }, '日付が読めませんでした。買った日を確かめてください。') : '',
     h('label', {}, '合計（円・支払った金額）', total),
     found.length ? [h('h2', {}, '買ったもの'), h('p', { className: 'sub' }, '下の値段は税込みですか、税抜きですか？ちがっていたら押して直してください。'), taxes.el] : '',
     goods,
     bought.length ? h('h2', { className: 'gap' }, '「買うもの」から消すもの') : '',
-    bought.map(({ i }) => box(my.clear, i, h('span', { className: 'name' }, i.name), i.store && h('span', { className: 'sub' }, i.store))),
+    clearRows,
     h('button', { className: 'big main sticky', onclick: async e => {
       const b = e.currentTarget; b.disabled = true;
       const head = { store: store.input.value, date: date.value || S.today() };
@@ -670,6 +689,8 @@ function viewReceiptCheck(my, shot, cancel) {
     } }, found.length ? '記録する' : 'レシートの写真を残す'), h('p'), cancel].flat(2);
 }
 async function saveReceipt(my, info, list, clear) {
+  if (S.hasReceipt(info.date, info.total) &&
+      !confirm('同じ日・同じ合計のレシートがあります。別のレシートとして記録しますか？')) return false;
   let photo;
   try { photo = await S.putPhoto(my.full); }
   catch (e) { console.error(e); alert('レシートの写真を保存できませんでした。iPhoneの空き容量を確かめてください。'); return false; }
@@ -679,11 +700,11 @@ async function saveReceipt(my, info, list, clear) {
   let history = [...D.history];
   for (const x of list) {
     // 「買うもの」から消す商品の、元のチラシを買った記録に引きつぐ
-    const from = [...clear].find(i => S.sameName(i, x)) || {};
+    const from = [...clear].find(i => S.sameName(i, x) && S.compatibleStore(i, x)) || {};
     const rec = S.clean({ ...x, id: '', receipt: receipt.id, photo: from.photo, pic: from.pic, ad: from.ad, pick: from.pick });
     rec.kind ||= S.kindBefore(rec);
     // お店で「買った」を押した分は、二重にせずレシートの内容で書きかえる
-    const old = history.findIndex(r => !r.receipt && r.date === rec.date && S.sameName(r, rec));
+    const old = S.purchaseIndex(history, rec);
     if (old < 0) history.push(rec);
     else history[old] = { ...rec, id: history[old].id, ...(history[old].photo && { photo: history[old].photo, ad: history[old].ad, pick: history[old].pick }), ...(history[old].pic && { pic: history[old].pic }), store: rec.store || history[old].store, ...(rec.price === null && { price: history[old].price, tax: history[old].tax }) };
   }
@@ -841,8 +862,7 @@ function historySheet(name) {
   sheet(h('h2', {}, name),
     h('button', { className: 'big main', onclick: () => {
       const l = list[0];
-      S.data.items.push(S.clean({ name: l.name, reading: l.reading, detail: l.detail, store: l.store }));
-      if (persist()) { closeSheet(); render(); toast('買うものに入れました'); }
+      if (addItem({ name: l.name, reading: l.reading, detail: l.detail, store: l.store })) { closeSheet(); render(); toast('買うものに入れました'); }
     } }, 'また買う'),
     h('ul', {}, list.map(r => h('li', { className: 'row' }, h('button', { className: 'body', onclick: () => editPurchase(r) },
       h('span', { className: 'where' }, r.store || 'お店の記録なし'), h('span', { className: 'sub' }, `${jpDate(r.date)}　${paid(r)}`), r.detail && h('span', { className: 'sub' }, r.detail))))),

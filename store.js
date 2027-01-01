@@ -71,7 +71,7 @@ export function load() {
 export const save = () => localStorage.setItem(KEY, JSON.stringify(data));
 export function importJson(raw) {
   const d = JSON.parse(raw);
-  if (d?.app !== 'okaimono') throw new Error('not a backup');
+  if (d?.app !== 'okaimono' || !Array.isArray(d.items) || !Array.isArray(d.history)) throw new Error('not a backup');
   const before = data;
   data = cleanAll(d);
   try { save(); } catch (e) { data = before; throw e; }
@@ -97,12 +97,35 @@ export async function importBackup(file) {
   const d = JSON.parse(await file.slice(pos, pos += Number(size)).text());
   if (d.app !== 'okaimono' || !Array.isArray(d.photos)) throw new Error('not a backup');
   if (pos + d.photos.reduce((n, p) => n + p.size, 0) !== file.size) throw new Error('truncated');
-  // 写真を全部入れ終わってからメモを入れかえる。途中で失敗しても今のメモは変わらない
+  if (d.version !== 2 || !['items', 'history', 'receipts', 'ads'].every(k => Array.isArray(d[k])))
+    throw new Error('invalid backup');
+  const next = cleanAll(d);
+  const ids = new Map();
   for (const p of d.photos) {
-    const buf = await file.slice(pos, pos += p.size).arrayBuffer();
-    await photos('readwrite', s => s.put(buf, p.id));
+    if (typeof p.id !== 'string' || !p.id || ids.has(p.id) || !Number.isSafeInteger(p.size) || p.size <= 0)
+      throw new Error('invalid photo');
+    ids.set(p.id, uid());
   }
-  importJson(JSON.stringify(d));
+  // 元の写真を上書きしない。全件保存できたらメモの参照先を一括で切り替える。
+  for (const row of [...next.items, ...next.history, ...next.receipts, ...next.ads]) {
+    for (const field of ['photo', 'pic']) {
+      if (row[field]) row[field] = ids.get(row[field]) || '';
+    }
+  }
+  const staged = [];
+  try {
+    for (const p of d.photos) {
+      const buf = await file.slice(pos, pos += p.size).arrayBuffer();
+      const id = ids.get(p.id);
+      await photos('readwrite', s => s.add(buf, id));
+      staged.push(id);
+    }
+    localStorage.setItem(KEY, JSON.stringify(next));
+    data = next;
+  } catch (err) {
+    for (const id of staged) await photos('readwrite', s => s.delete(id)).catch(console.error);
+    throw err;
+  }
 }
 
 const SIZE = 'okaimono.size';
@@ -196,4 +219,20 @@ export async function prunePhotos() {
   if (broken) return; // メモを読めなかったときは、写真まで消さない
   const used = usedPhotos();
   for (const k of await photos('readonly', s => s.getAllKeys())) if (!used.has(k)) await photos('readwrite', s => s.delete(k));
+}
+
+
+export function hasReceipt(date, total) {
+  const amount = toPrice(total);
+  return amount !== null && data.receipts.some(r => r.date === date && r.total === amount);
+}
+export const compatibleStore = (a, b) => !norm(a.store) || !norm(b.store) || norm(a.store) === norm(b.store);
+
+// 同じ店の記録を優先し、候補が複数あるときは上書きしない。
+export function purchaseIndex(history, rec) {
+  const matches = history.filter(r => !r.receipt && r.date === rec.date &&
+    sameName(r, rec) && compatibleStore(r, rec));
+  const exact = matches.filter(r => norm(r.store) === norm(rec.store));
+  const choices = exact.length ? exact : matches;
+  return choices.length === 1 ? history.indexOf(choices[0]) : -1;
 }
