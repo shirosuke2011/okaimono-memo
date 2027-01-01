@@ -56,13 +56,15 @@ function linkOldPhotos(d) {
   return d;
 }
 const cleanAll = d => linkOldPhotos({
+  budgets: Object.fromEntries(Object.entries(d?.budgets ?? {}).filter(([key, value]) =>
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && Number.isSafeInteger(value) && value > 0)),
   ads: (Array.isArray(d?.ads) ? d.ads : []).map(cleanAd),
   items: (Array.isArray(d?.items) ? d.items : []).map(clean).filter(x => x.name),
   history: (Array.isArray(d?.history) ? d.history : []).map(clean).filter(x => x.name && x.date),
   receipts: (Array.isArray(d?.receipts) ? d.receipts : []).map(cleanReceipt).filter(x => x.date),
 });
 
-export let data = { items: [], history: [], receipts: [], ads: [] };
+export let data = { budgets: {}, items: [], history: [], receipts: [], ads: [] };
 let broken = false;
 export function load() {
   const raw = localStorage.getItem(KEY);

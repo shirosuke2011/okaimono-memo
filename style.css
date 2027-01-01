@@ -245,3 +245,22 @@ body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 .receiptLine .pick span{min-width:0;overflow-wrap:anywhere}
 .correct{background:var(--pale);border:0;border-radius:0 16px 16px 0;font-size:.8rem;font-weight:700;padding:8px 12px;flex:none}
 #toast.scanNotice{position:static;margin:0 auto;width:100%;border-radius:0;flex-wrap:wrap}
+
+/* 月ごとの予算・6か月の推移・種類別の内訳 */
+.total .sum{font-size:min(2.3rem,10vw);overflow-wrap:anywhere}
+.budgetEdit{display:block;margin:12px auto 0;border:1.5px solid var(--edge);border-radius:99px;background:var(--card);padding:4px 16px;font-size:.85rem;font-weight:700}
+.budget{border-top:2px dashed var(--line);margin-top:16px;padding-top:14px;overflow-wrap:anywhere}
+.budget .line{font-size:.8rem}
+.meter,.track{display:block;border-radius:12px;background:var(--line);overflow:hidden}
+.meter{margin:10px 0}
+.meter span,.track i{display:block;background:#27857c;height:14px;border-radius:12px}
+.over .meter span{background:var(--red)}
+.over strong{color:var(--red)}
+.months button{display:grid;width:100%;grid-template-columns:3em 1fr auto;gap:8px;align-items:center;border:none;background:transparent;border-radius:12px;text-align:left;padding:4px;font-size:min(.85rem,4.5vw)}
+.months b{min-width:6em;text-align:right;overflow-wrap:anywhere}
+.months [aria-pressed=true]{background:var(--pale)}
+.track i{background:var(--navy);height:12px}
+.breakdown{text-align:center;margin:12px 0}
+.ring{width:min(100%,11rem);aspect-ratio:1;display:grid;place-items:center;margin:0 auto;border-radius:50%}
+.ring span{display:flex;flex-direction:column;justify-content:center;width:69%;aspect-ratio:1;border-radius:50%;background:var(--paper);font-size:min(.8rem,4.4vw);overflow-wrap:anywhere}
+.ring b{font-size:1.1em}

@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v51';
+const VERSION = 'v52';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -1075,10 +1075,92 @@ function moneyRows(rows) {
   const top = Math.max(1, ...rows.map(r => r.yen));
   return h('ul', {}, rows.map(r => {
     const bar = h('i', { className: 'bar', ariaHidden: 'true' });
+    if (r.color) bar.style.backgroundColor = r.color;
     bar.style.width = Math.max(0, r.yen) / top * 100 + '%';
     const body = [h('span', { className: 'line' }, h('span', {}, r.label), h('b', {}, yen(r.yen))), r.yen > 0 && bar, r.note && h('span', { className: 'sub' }, r.note)];
     return h('li', { className: 'row' }, r.open ? h('button', { className: 'body', onclick: r.open }, body) : h('div', { className: 'body' }, body));
   }));
+}
+function editBudget(month, previous) {
+  const old = S.data.budgets[month], last = S.data.budgets[previous];
+  const amount = h('input', { inputMode: 'numeric', value: old ?? '', placeholder: '例：50,000', maxLength: 16 });
+  const error = h('p', { className: 'danger', role: 'alert' });
+  const change = value => {
+    const before = S.data.budgets;
+    S.data.budgets = { ...before };
+    if (value) S.data.budgets[month] = value;
+    else delete S.data.budgets[month];
+    if (!persist()) { S.data.budgets = before; return; }
+    closeSheet(); render(); toast(value ? '予算を保存しました' : '予算を解除しました');
+  };
+  sheet(h('h2', {}, monthLabel(month) + 'の予算'),
+    h('label', {}, '予算（円）', amount), error,
+    last && h('button', { className: 'big', onclick: () => {
+      amount.value = last; error.textContent = '';
+    } }, '前月と同じ ' + yen(last) + ' を使う'),
+    h('button', { className: 'big main', onclick: () => {
+      const raw = amount.value.normalize('NFKC').trim();
+      const value = Number(raw.replaceAll(',', ''));
+      if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw) || !Number.isSafeInteger(value) || value < 1) {
+        error.textContent = '1円以上の金額を整数で入力してください。';
+        return amount.focus();
+      }
+      change(value);
+    } }, '予算を保存'),
+    old && h('button', { className: 'big danger', onclick: () => {
+      if (confirm(monthLabel(month) + 'の予算を解除しますか？ 買い物の記録は残ります。')) change(null);
+    } }, 'この月の予算を解除'), closeButton());
+}
+function monthLabel(key) {
+  return key.slice(0, 4) + '年' + Number(key.slice(5)) + '月';
+}
+function budgetPanel(month, previous, total) {
+  const limit = S.data.budgets[month];
+  const button = h('button', { className: 'budgetEdit', onclick: () => editBudget(month, previous) },
+    limit ? '予算を変更' : 'この月の予算を設定');
+  if (!limit) return button;
+  const left = limit - total;
+  const fill = h('span');
+  fill.style.width = Math.min(100, total / limit * 100) + '%';
+  return h('section', { className: left < 0 ? 'budget over' : 'budget' },
+    h('div', { className: 'line' }, h('span', {}, '予算 ' + yen(limit)), h('span', {}, Math.floor(total / limit * 100) + '％使用')),
+    h('div', { className: 'meter', ariaHidden: 'true' }, fill),
+    h('strong', {}, left < 0 ? yen(-left) + ' オーバー' : '残り ' + yen(left)), button);
+}
+function monthChart(month, current, previous) {
+  const points = Array.from({ length: 6 }, (_, n) => {
+    const key = month(n - 5);
+    const value = n === 5 ? current : n === 4 ? previous : S.spending(key);
+    return { key, total: value.total, recorded: value.stores.size > 0 };
+  });
+  const max = Math.max(1, ...points.map(p => p.total));
+  return h('section', { className: 'panel months' }, h('h2', {}, '6か月の支出'),
+    h('p', { className: 'sub' }, '月を押すと内訳が見られます。'),
+    points.map(({ key, total, recorded }) => {
+      const bar = h('i');
+      bar.style.width = total / max * 100 + '%';
+      const label = recorded ? yen(total) : '記録なし';
+      return h('button', { ariaLabel: monthLabel(key) + ' ' + label, 'aria-pressed': String(key === calMonth),
+        onclick: () => { calMonth = key; render(); $('.month').scrollIntoView(); } },
+        h('span', {}, Number(key.slice(5)) + '月'), h('span', { className: 'track' }, bar), h('b', {}, label));
+    }));
+}
+// 明細に配分できない値引き・税などは、円グラフから除いて金額を別に示す。
+const kindColors = { food: '#22365c', daily: '#cc604e', care: '#27857c', wear: '#9768ac', other: '#cc9131', '': '#899ab1' };
+function categoryChart(rows, rest, sum) {
+  if (!sum) return '';
+  let start = 0;
+  const stops = rows.filter(r => r.yen > 0).map(r => {
+    const end = start + 100 * r.yen / sum;
+    const part = r.color + ' ' + start + '% ' + end + '%';
+    start = end;
+    return part;
+  });
+  const ring = h('div', { className: 'ring', ariaHidden: 'true' },
+    h('span', {}, '明細合計', h('b', {}, yen(sum))));
+  ring.style.backgroundImage = 'conic-gradient(' + stops.join(',') + ')';
+  return h('div', { className: 'breakdown' }, ring,
+    rest !== 0 && h('p', { className: 'sub' }, '円グラフは明細の割合です。消費税・値引きなどの差額 ' + yen(rest) + ' は含みません。'));
 }
 function viewMoney() {
   const now = S.today().slice(0, 7); calMonth ||= now;
@@ -1087,18 +1169,25 @@ function viewMoney() {
   const s = S.spending(calMonth), before = S.spending(month(-1)), diff = s.total - before.total;
   const kinds = Object.entries({ ...S.KINDS, '': 'まだ分けていない' }).map(([k, label]) => {
     const lines = s.lines.filter(x => x.kind === k);
-    return { label, count: lines.length, yen: lines.reduce((n, x) => n + x.cost, 0), open: () => kindSheet(k), note: k ? '' : '押すと、種類を選べます' };
+    return { label, color: kindColors[k], count: lines.length, yen: lines.reduce((n, x) => n + x.cost, 0), open: () => kindSheet(k), note: k ? '' : '押すと、種類を選べます' };
   }).filter(r => r.count);
   // 「まだ分けていない」は金額に関係なく最後
   kinds.sort((a, b) => !!a.note - !!b.note || b.yen - a.yen);
+  const subtotal = kinds.reduce((sum, r) => sum + r.yen, 0);
+  if (subtotal) for (const row of kinds) {
+    row.label += '　' + (row.yen * 100 / subtotal).toLocaleString('ja-JP', { maximumFractionDigits: 1 }) + '％';
+  }
+  const chart = categoryChart(kinds, s.rest, subtotal);
   if (s.rest) kinds.push({ label: '消費税・値引きなど', yen: s.rest, note: 'レシートの合計と、記録した商品の値段との差です' });
   const stores = [...s.stores].map(([k, v]) => ({ label: k || 'お店の記録なし', yen: v })).sort((a, b) => b.yen - a.yen);
   const any = s.lines.length || s.total;
   return [viewSwitch(),
     h('div', { className: 'month' }, h('button', { ariaLabel: '前の月', onclick: () => move(-1) }, '‹'), h('h2', { role: 'status' }, `${y}年${m}月`), h('button', { ariaLabel: '次の月', disabled: calMonth >= now, onclick: () => move(1) }, '›')),
     h('div', { className: 'panel total' }, h('p', {}, calMonth === now ? '今月つかったお金' : 'つかったお金'), h('p', { className: 'sum' }, s.total.toLocaleString('ja-JP'), h('small', {}, '円')),
-      before.total ? h('p', { className: 'sub' }, calMonth === now ? `先月は1か月で ${yen(before.total)}` : diff ? `前の月より ${yen(Math.abs(diff))} ${diff > 0 ? '多い' : '少ない'}` : '前の月と同じ') : ''),
-    any ? [h('h2', {}, '種類ごと'), moneyRows(kinds), h('h2', { className: 'gap' }, 'お店ごと'), moneyRows(stores)] : empty('receipt', 'この月の買い物の記録はありません。レシートを撮るか、「買った」で値段を入れると、ここに出ます。'),
+      before.total ? h('p', { className: 'sub' }, calMonth === now ? `先月は1か月で ${yen(before.total)}` : diff ? `前の月より ${yen(Math.abs(diff))} ${diff > 0 ? '多い' : '少ない'}` : '前の月と同じ') : '',
+      budgetPanel(calMonth, month(-1), s.total)),
+    monthChart(month, s, before),
+    any ? [h('h2', {}, '種類ごと'), chart, moneyRows(kinds), h('h2', { className: 'gap' }, 'お店ごと'), moneyRows(stores)] : s.noPrice ? '' : empty('receipt', 'この月の買い物の記録はありません。レシートを撮るか、「買った」で値段を入れると、ここに出ます。'),
     s.noPrice ? h('p', { className: 'sub' }, `値段のない記録が${s.noPrice}件あります。合計には入っていません。`) : '',
     s.exTax ? h('p', { className: 'sub' }, `税抜きの記録が${s.exTax}件あります。消費税の分は合計に入っていません。`) : '',
   ].flat();
