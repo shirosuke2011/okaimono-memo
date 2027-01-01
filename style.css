@@ -58,8 +58,6 @@ mask:radial-gradient(circle 10px at var(--cut) 0,#0000 96%,#000) top/100% 51% no
 mask:linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat,conic-gradient(from -45deg at bottom,#000 90deg,#0000 0) bottom/16px 8px repeat-x}
 .row .body{flex:1;min-width:0;text-align:left;border:0;background:none;padding:14px 4px 14px 18px;overflow-wrap:anywhere;line-break:strict}
 .row .body:only-child{padding-right:18px}
-.row .done{flex:none;width:var(--stub);border:0;border-left:2px dashed var(--cut-line);background:var(--pale);font-weight:700;font-size:min(.8rem,18px);padding:12px 0}
-.done svg{display:block;width:46px;height:46px;margin:0 auto 4px;border-radius:50%;border:2.5px solid var(--navy);background:#fff;padding:9px;fill:none;stroke:var(--navy);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .name{display:block;font:700 1.18rem/1.4 var(--round)}
 .sub{display:block;color:var(--soft);font-size:.86rem}
 .deal{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
@@ -214,3 +212,16 @@ body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 .chips.kinds button{border:1.5px solid var(--edge)}
 .chips.kinds [aria-pressed=true]{border-color:var(--navy)}
 .switch button{padding:0 4px;font-size:min(.9rem,5.2vw);white-space:nowrap}
+
+/* 買い物中の予定額とカゴ */
+.plan{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;background:var(--navy);color:white;border-radius:14px;padding:14px 16px;margin-bottom:12px;overflow-wrap:anywhere}
+.plan span{font-size:.8rem}
+.plan small{flex-basis:100%;font-size:.72rem;line-height:1.5}
+.aisle{font-size:.9rem;margin:20px 0 10px;border-left:7px solid var(--coral);padding-left:10px}
+.suggestions{display:flex;gap:8px;overflow-x:auto;margin:-6px 0 18px}
+.suggestions button{flex:none;max-width:85%;overflow-wrap:anywhere;background:white;border:1px solid var(--edge);border-radius:16px;font-size:.8rem;padding:4px 14px}
+.ticketActions{display:flex;flex-direction:column;flex:none;width:var(--stub);border-left:2px dashed var(--cut-line)}
+.ticketActions button{flex:1;border:0;background:var(--pale);font-size:min(.78rem,17px);font-weight:700;padding:10px 0;min-height:56px}
+.ticketActions .basket{background:var(--paper);border-bottom:2px solid white}
+.ticketActions .basket[aria-pressed=true]{background:var(--navy);color:white}
+#sheet select{display:block;width:100%;min-height:54px;background:white;color:var(--navy);font:inherit;border:1.5px solid var(--edge);border-radius:14px;padding:6px 12px}

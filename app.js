@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v48';
+const VERSION = 'v49';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -219,6 +219,55 @@ function dateBadge({ from, until }) {
     : s === 0 ? ['', '今日から'] : until ? ['', jpDay(until) + 'まで'] : ['', '売り出し中'];
   return h('span', { className: `until ${cls}` }, label);
 }
+let byAisle = false;
+function suggestions(input) {
+  const box = h('div', { className: 'suggestions', hidden: true });
+  const counts = new Map();
+  for (const r of S.purchases()) {
+    const key = S.norm(r.name);
+    if (!counts.has(key)) counts.set(key, { item: r, count: 0 });
+    counts.get(key).count++;
+  }
+  const ranked = [...counts.values()].sort((a, b) => b.count - a.count);
+  const fill = () => {
+    const q = S.norm(input.value);
+    const matches = ranked.filter(({ item }) => [item.name, item.reading].some(s => S.norm(s).includes(q))).slice(0, 3);
+    box.hidden = !matches.length;
+    box.replaceChildren(...matches.map(({ item }) => h('button', { type: 'button', onclick: () => {
+      input.value = item.name;
+      input.focus();
+      box.hidden = true;
+    } }, item.name)));
+  };
+  input.addEventListener('input', fill);
+  input.addEventListener('focus', fill);
+  input.addEventListener('keydown', e => { if (e.key === 'Escape') box.hidden = true; });
+  return box;
+}
+
+function planSummary(items) {
+  const priced = items.filter(i => i.price !== null);
+  const notes = [];
+  if (priced.length < items.length) notes.push('値段なし ' + (items.length - priced.length) + '品');
+  if (priced.some(i => i.tax !== 'in')) notes.push('税抜・税不明を含む');
+  if (priced.some(i => !started(i) || (i.until && S.daysUntil(i.until) < 0))) notes.push('期間外の価格を含む');
+  const total = priced.reduce((sum, i) => sum + i.price * i.qty, 0);
+  return h('section', { className: 'plan', role: 'status' },
+    h('strong', {}, '予定額 ' + (priced.length ? yen(total) : '未定')),
+    h('span', { id: 'basket-count' }, basketCount(items)),
+    notes.length && h('small', {}, notes.join('・')));
+}
+function basketCount(items) {
+  return 'カゴ ' + items.filter(i => i.inCart).length + ' / ' + items.length + '品';
+}
+function groupedItems(items) {
+  if (!byAisle) return h('ul', {}, items.map(itemRow));
+  const groups = new Map(S.AISLES.map(name => [name, []]));
+  for (const item of items) groups.get(S.aisleOf(item)).push(item);
+  return h('div', {}, [...groups].filter(([, rows]) => rows.length).map(([name, rows]) =>
+    h('section', {}, h('h3', { className: 'aisle' }, name + '　' + rows.length + '品'), h('ul', {}, rows.map(itemRow)))));
+}
+
 function viewList() {
   if (calendar) return viewCalendar();
   const all = S.data.items;
@@ -227,7 +276,25 @@ function viewList() {
   // 売り出し中は終わりが近い順、次に始まりが近い順、日付なし、期限切れの順
   const rank = i => i.until && S.daysUntil(i.until) < 0 ? 1e7 : !started(i) ? 1e4 + S.daysUntil(i.from) : i.until ? S.daysUntil(i.until) : 1e6;
   const items = all.filter(i => !storeFilter || i.store === storeFilter).sort((a, b) => rank(a) - rank(b) || b.created - a.created);
-  const urgent = all.filter(i => i.until && started(i) && [0, 1].includes(S.daysUntil(i.until))).length;
+  const deadlines = () => [0, 1].map(days => {
+    const count = items.filter(i => !i.inCart && i.until && started(i) && S.daysUntil(i.until) === days).length;
+    return count ? (days ? 'あしたまで ' : '今日まで ') + count + '品' : '';
+  }).filter(Boolean);
+  const panel = h('div');
+  const order = (label, value) => h('button', { 'aria-pressed': String(byAisle === value), onclick: () => {
+    byAisle = value;
+    refresh();
+  } }, label);
+  const refresh = () => panel.replaceChildren(planSummary(items),
+    h('div', { className: 'alert', id: 'deadlines', hidden: !deadlines().length }, deadlines().join(' ／ ')),
+    h('div', { className: 'chips' }, order('期限順', false), order('売り場別', true)), groupedItems(items));
+  panel.addEventListener('basketchange', () => {
+    panel.querySelector('#basket-count').textContent = basketCount(items);
+    const notice = panel.querySelector('#deadlines');
+    notice.textContent = deadlines().join(' ／ ');
+    notice.hidden = !notice.textContent;
+  });
+  if (items.length) refresh();
 
   const input = h('input', { placeholder: '買いたいもの', ariaLabel: '買いたいもの', enterKeyHint: 'done', autocomplete: 'off', maxLength: 100 });
   const add = e => {
@@ -240,10 +307,10 @@ function viewList() {
 
   return [viewSwitch(),
     h('form', { className: 'add', onsubmit: add }, input, h('button', {}, '入れる')),
+    suggestions(input),
     h('button', { className: 'addpic', onclick: () => newItem(input.value.trim()) }, '商品の写真から入れる'),
-    urgent ? h('div', { className: 'alert' }, `今日かあしたまで：${urgent}つ`) : '',
     names.length ? h('div', { className: 'chips' }, chip('ぜんぶ', ''), names.map(n => chip(n, n))) : '',
-    items.length ? h('ul', {}, items.map(itemRow))
+    items.length ? panel
       : empty('bag', '買うものはまだありません。上に書くか、「写真で入れる」から入れてください。'),
   ];
 }
@@ -253,7 +320,6 @@ function svg(markup) {
   t.innerHTML = markup;
   return t.content.firstChild;
 }
-const checkIcon = () => svg('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg>');
 const art = {
   flyer: '<svg class="art" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-7 48 48)"><rect x="16" y="10" width="64" height="76" rx="5" fill="#fff"/><path d="M16 15a5 5 0 015-5h54a5 5 0 015 5v13H16z" fill="var(--red)"/><path d="M25 19h30" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="33" cy="45" r="9" fill="var(--coral)"/><path d="M54 40h17M54 49h11" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/><path d="M25 70h16M25 78h10" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/><path d="M52 63h21v15H52z" fill="#fff" stroke="var(--navy)" stroke-width="2.5" stroke-dasharray="4 3"/></g></svg>',
   receipt: '<svg class="art" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(6 48 48)"><path d="M24 8h48v78l-6-5-6 5-6-5-6 5-6-5-6 5-6-5-6 5z" fill="var(--paper)"/><path d="M36 21h24" stroke="var(--navy)" stroke-width="5" stroke-linecap="round"/><path d="M32 34h18M32 44h14M32 54h20M60 34h4M60 44h4M60 54h4" stroke="var(--soft)" stroke-width="3.5" stroke-linecap="round"/><path d="M32 67h32" stroke="var(--coral)" stroke-width="10"/><path d="M32 67h12M54 67h10" stroke="var(--navy)" stroke-width="4" stroke-linecap="round"/></g></svg>',
@@ -266,18 +332,28 @@ function itemRow(i) {
     h('button', { className: 'body', onclick: () => editItem(i) },
       i.pic && thumb(i.pic), h('span', { className: 'name' }, i.name),
       i.detail && h('span', { className: 'sub' }, i.detail),
-      (i.price !== null || i.from || i.until || S.hours(i)) && h('span', { className: 'deal' }, i.price !== null && priceTag(i.price, i.tax), dateBadge(i), S.hours(i) && h('span', { className: 'hours' }, S.hours(i))),
+      (i.price !== null || i.from || i.until || S.hours(i)) && h('span', { className: 'deal' }, i.price !== null && priceTag(i.price, i.tax, i.qty), dateBadge(i), S.hours(i) && h('span', { className: 'hours' }, S.hours(i))),
+      i.price === null && i.qty > 1 && h('span', { className: 'sub' }, i.qty + '個'),
       i.store && h('span', { className: 'sub' }, i.store),
       last && h('span', { className: 'last' }, `前回 ${jpDate(last.date)}：${[last.store || 'お店の記録なし', paid(last)].filter(Boolean).join(' ')}`,
         S.norm(last.name) !== S.norm(i.name) && h('span', { className: 'sub' }, `（${last.name}）`))),
-    h('button', { className: 'done', ariaLabel: `${i.name}を買った`, onclick: () => buySheet(i) }, checkIcon(), '買った'));
+    h('div', { className: 'ticketActions' },
+      h('button', { className: 'basket', ariaLabel: i.name + 'をカゴに入れる', 'aria-pressed': String(i.inCart), onclick: e => {
+        i.inCart = !i.inCart;
+        if (!persist()) { i.inCart = !i.inCart; return; }
+        const button = e.currentTarget;
+        button.setAttribute('aria-pressed', String(i.inCart));
+        button.textContent = i.inCart ? '✓ カゴ内' : 'カゴへ';
+        button.dispatchEvent(new Event('basketchange', { bubbles: true }));
+      } }, i.inCart ? '✓ カゴ内' : 'カゴへ'),
+      h('button', { className: 'done', ariaLabel: i.name + 'を買った', onclick: () => buySheet(i) }, '買った')));
 }
 function buySheet(i) {
-  const store = storeField(i.store || lastStore, 'どこで買いましたか？'), price = priceField('1個の値段（円）', i.price, i.tax), qty = qtyField();
+  const store = storeField(i.store || lastStore, 'どこで買いましたか？'), price = priceField('1個の値段（円）', i.price, i.tax), qty = qtyField(i.qty);
   const date = h('input', { type: 'date', value: S.today(), max: S.today() });
   sheet(h('h2', {}, i.name), store.el, price.el, qty.el, h('label', {}, '買った日', date),
     h('button', { className: 'big main', onclick: () => {
-      const rec = S.clean({ ...i, id: '', from: '', until: '', start: '', end: '', period: '', store: store.input.value, ...price.values, qty: qty.value, kind: S.kindBefore(i), date: date.value || S.today(), created: Date.now() });
+      const rec = S.clean({ ...i, inCart: false, id: '', from: '', until: '', start: '', end: '', period: '', store: store.input.value, ...price.values, qty: qty.value, kind: S.kindBefore(i), date: date.value || S.today(), created: Date.now() });
       const pos = S.data.items.indexOf(i);
       S.data.items.splice(pos, 1); S.data.history.push(rec);
       const undo = () => { S.data.history = S.data.history.filter(x => x !== rec); S.data.items.splice(pos, 0, i); };
@@ -376,10 +452,14 @@ function netShops(name, detail) {
   return h('div', { className: 'net' }, h('p', { className: 'sub' }, 'ネットのお店で値段を見る'), h('div', { className: 'pair' }, links));
 }
 function editItem(i) {
-  const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceField('値段（円）', i.price, i.tax) }, when = periodField(i.from, i.until), time = hoursField(i.start, i.end);
+  const qty = qtyField(i.qty);
+  const aisle = h('select', {}, h('option', { value: '' }, '自動'),
+    S.AISLES.map(name => h('option', { value: name }, name)));
+  aisle.value = i.aisle;
+  const f = { name: h('input', { value: i.name, maxLength: 100 }), detail: h('input', { value: i.detail, placeholder: 'メーカーや大きさなど' }), price: priceField('1個の値段（円）', i.price, i.tax) }, when = periodField(i.from, i.until), time = hoursField(i.start, i.end);
   const store = storeField(i.store), pic = picField(i.pic);
   sheet(h('h2', {}, i.name), pic.el, i.photo && h('p', { className: 'sub' }, `${jpDay(dayOf(i.created))}に入れた広告` + (i.period ? `。広告の表記「${i.period}」` : '')), adButton(i),
-    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), netShops(f.name, f.detail), store.el, f.price.el, when.el, time.el,
+    h('label', {}, '商品', f.name), h('label', {}, 'メモ', f.detail), netShops(f.name, f.detail), store.el, h('label', {}, '売り場', aisle), f.price.el, qty.el, when.el, time.el,
     h('button', { className: 'big main', onclick: async e => {
       const b = e.currentTarget;
       if (!f.name.value.trim()) return f.name.focus();
@@ -388,7 +468,7 @@ function editItem(i) {
       const id = await pic.store();
       if (id === null) return void (b.disabled = false);
       const before = { ...i };
-      Object.assign(i, S.clean({ ...i, pic: id, name: f.name.value, reading: f.name.value.trim() === i.name ? i.reading : '', detail: f.detail.value, ...f.price.values, from: when.a.value, until: when.b.value, ...time.values, store: store.input.value }));
+      Object.assign(i, S.clean({ ...i, aisle: aisle.value, qty: qty.value, pic: id, name: f.name.value, reading: f.name.value.trim() === i.name ? i.reading : '', detail: f.detail.value, ...f.price.values, from: when.a.value, until: when.b.value, ...time.values, store: store.input.value }));
       if (!persist()) { Object.assign(i, before); b.disabled = false; return; }
       closeSheet(); render(); toast('直しました');
       if (['from', 'until', 'start', 'end'].some(k => i[k] !== before[k])) remindSheet([i]);

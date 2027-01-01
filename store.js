@@ -27,6 +27,7 @@ export const KINDS = { food: '食べもの・飲みもの', daily: '日用品', 
 export const hours = r => r.start || r.end ? `${r.start}〜${r.end}` : '';
 /** start・end=売り出しの時刻（売り出し日の毎日に共通）。price=1個の値段、qty=買った個数。photo=元のチラシの写真、pic=自分で付けた商品の写真 */
 export const clean = r => ({
+  aisle: AISLES.includes(r.aisle) ? r.aisle : '', inCart: r.inCart === true,
   id: text(r.id) || uid(), name: text(r.name), reading: text(r.reading), detail: text(r.detail),
   store: text(r.store), price: toPrice(r.price), tax: taxOf(r), qty: qtyOf(r.qty), kind: Object.hasOwn(KINDS, r.kind) ? r.kind : '', from: ymd(r.from), until: ymd(r.until), start: hm(r.start), end: hm(r.end), period: text(r.period), date: ymd(r.date),
   photo: text(r.photo), pic: text(r.pic), receipt: text(r.receipt), ad: text(r.ad), pick: text(r.pick), created: Number(r.created) || Date.now(),
@@ -235,4 +236,21 @@ export function purchaseIndex(history, rec) {
   const exact = matches.filter(r => norm(r.store) === norm(rec.store));
   const choices = exact.length ? exact : matches;
   return choices.length === 1 ? history.indexOf(choices[0]) : -1;
+}
+
+// 家計簿の費目とは別に、売り場は商品ごとに変更できる。
+const aisles = [
+  ['日用品・薬', /洗剤|せっけん|石鹸|しゃんぷー|てぃっしゅ|といれっと|らっぷ|ごみ袋|歯磨|歯ぶらし|おむつ|薬|化粧/],
+  ['冷凍食品', /冷凍|あいす/],
+  ['パン・お菓子', /ぱん|菓子|ちょこ|くっきー|せんべい|けーき|ぽてとちっぷ/],
+  ['乳製品・卵', /牛乳|みるく|よーぐると|ちーず|ばたー|卵|たまご/],
+  ['肉・魚', /牛肉|豚|鶏|とり肉|ひき肉|挽肉|肉|はむ|べーこん|そーせーじ|魚|鮭|さけ切|さば|まぐろ|刺身|さーもん|えび/],
+  ['野菜・果物', /野菜|果物|とまと|きゃべつ|れたす|白菜|ねぎ|葱|玉ねぎ|人参|にんじん|じゃが|芋|いも|大根|だいこん|きゅうり|なす|ぴーまん|ぶろっこりー|ほうれん|もやし|きのこ|しめじ|えのき|りんご|ばなな|みかん|いちご|ぶどう/],
+  ['飲みもの', /飲料|お茶|緑茶|麦茶|こーひー|じゅーす|びーる|わいん|炭酸|天然水|^水$/],
+  ['食品・調味料', /米|豆腐|納豆|麺|うどん|そば|ぱすた|味噌|みそ|醤油|しょうゆ|塩|砂糖|油|まよねーず|だし/],
+];
+export const AISLES = [...aisles.map(([name]) => name), 'その他'];
+export function aisleOf(item) {
+  if (item.aisle) return item.aisle;
+  return aisles.find(([, pattern]) => pattern.test(norm(item.name)))?.[0] || 'その他';
 }
