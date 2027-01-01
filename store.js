@@ -34,6 +34,7 @@ export const clean = r => ({
 });
 /** レシート1枚。photo=元の写真、text=印字された全文 */
 export const cleanReceipt = r => ({
+  imageId: text(r.imageId, 64),
   id: text(r.id) || uid(), store: text(r.store), date: ymd(r.date), total: toPrice(r.total),
   photo: text(r.photo), text: text(r.text, 20000), created: Number(r.created) || Date.now(),
 });
