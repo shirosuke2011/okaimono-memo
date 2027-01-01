@@ -264,3 +264,78 @@ body:not([data-tab=list]) #bloom{width:110px;bottom:-14px;opacity:.55}
 .ring{width:min(100%,11rem);aspect-ratio:1;display:grid;place-items:center;margin:0 auto;border-radius:50%}
 .ring span{display:flex;flex-direction:column;justify-content:center;width:69%;aspect-ratio:1;border-radius:50%;background:var(--paper);font-size:min(.8rem,4.4vw);overflow-wrap:anywhere}
 .ring b{font-size:1.1em}
+
+/* 片手で操作するための共通レイアウト */
+:root{--paper:#f2f5fa;--soft:#485873;--lift:0 2px 6px #22365c0b,0 0 0 1px #22365c0b}
+html{scroll-padding:12px 0 calc(var(--bar) + 18px + env(safe-area-inset-bottom))}
+header{gap:6px;padding-inline:max(14px,calc(50% - 302px))}
+#today,#season{font-size:min(.8rem,4.3vw)}
+#count{font-size:min(.85rem,4.6vw)}
+header .plain{padding:0 14px;font-size:min(.85rem,4.7vw)}
+main{min-width:0;padding:12px max(14px,calc(50% - 302px)) calc(var(--bar) + 42px + env(safe-area-inset-bottom))}
+.symbol{width:1.18em;height:1.18em;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.switch{background:#dfe6f0;margin-bottom:12px;grid-auto-columns:minmax(0,1fr);border-radius:17px}
+.switch button{display:flex;gap:6px;align-items:center;justify-content:center;min-height:44px;border-radius:14px;font-size:min(.9rem,4.85vw)}
+.switch [aria-pressed=true]{box-shadow:0 2px 5px #22365c1c}
+nav{box-shadow:0 -1px #22365c14,0 -4px 16px #22365c08;padding-inline:max(4px,calc(50% - 320px))}
+nav [aria-current] svg{background:var(--coral)}
+.row,.panel,.priceCard,.receiptLine{box-shadow:var(--lift)}
+.quick{margin-bottom:10px;gap:6px}
+.quick button{border-radius:14px;padding:0 14px;font-size:min(.96rem,5.2vw)}
+.quick input:not([type=checkbox]){padding-inline:12px}
+.addpic{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 0 12px}
+.quick .addpic{flex-direction:column;gap:0;width:60px;border:1px solid var(--edge);background:var(--card);color:var(--navy);font-size:15px;margin:0;padding:3px}
+.quick .symbol,.basket .symbol{width:23px;height:23px}
+.suggestions{margin:0 0 10px}
+.shops{position:relative;flex-wrap:nowrap;overflow-x:auto;margin:0 -2px 8px;padding:2px;gap:6px}
+.shops button,.historyModes button,.sortBar button{min-height:44px;padding:4px 14px;font-size:min(.86rem,4.8vw)}
+.shops button{flex:none;border:1px solid var(--line)}
+.shops [aria-pressed=true]{border-color:var(--coral)}
+.shops button:focus-visible,.suggestions button:focus-visible{outline-offset:-4px}
+section.plan{padding:11px 14px;margin:0;gap:3px 6px;align-items:center;font-variant-numeric:tabular-nums}
+.plan strong{font-size:min(1.04rem,5.65vw)}
+#basket-count{font-size:min(.85rem,4.6vw);white-space:nowrap}
+.plan small{font-size:min(.78rem,4.45vw);color:#e0e8fc}
+#deadlines{width:100%;border-top:1px solid #ffffff42;margin-top:5px;padding-top:6px;color:#ffcebf;font-weight:700;font-size:min(.85rem,4.65vw)}
+.sortBar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0}
+.sortBar strong{font-size:.86rem}
+.sortBar .chips{margin:0;gap:2px}
+.sortBar button{background:none;border-radius:12px;padding:4px 12px}
+.sortBar [aria-pressed=true]{background:var(--card);box-shadow:var(--lift)}
+.ticketActions .basket{background:#e0e9f6;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px}
+.ticketActions .done{background:#ffe0da}
+.ticketActions button:focus-visible{outline-color:var(--red)}
+.ticket .body{padding:12px 9px 12px 14px}
+.ticket .deal{gap:1px 7px}
+.ticket .price{font-size:min(1.6rem,8.2vw)}
+.ticket .last{font-size:.8rem;color:var(--soft)}
+.ticket .sub{font-size:.82rem}
+.scanIntro{font-size:.86rem;color:var(--soft);margin:2px 4px 14px}
+.panel.ad{background:#ffe0da}
+.panel .lead{margin:2px 0 16px}
+.panel .pair .big{font-size:min(.92rem,4.9vw);border-radius:16px}
+.panel .lead h2{font-size:min(1.08rem,5.55vw);text-wrap:balance}
+.historyModes{margin-bottom:10px}
+.empty p{text-align:center;text-wrap:pretty}
+#sheet{scroll-padding-block:20px}
+#sheet .big{border-radius:18px}
+#sheet .big.main:focus-visible,.quick button:not(.addpic):focus-visible{outline-color:var(--red)}
+@media(max-width:430px){body[data-tab=history] .switch .symbol{display:none}}
+@media(max-width:365px){
+  main{padding-inline:10px}
+  header{padding-inline:12px}
+  #bloom{width:104px}
+  .quick button{padding-inline:10px}
+  .quick .addpic{width:52px}
+  .shops button{padding-inline:11px}
+  .ticket{--stub:76px}
+  .ticket .body{padding-inline:10px}
+  .deal .hours{font-size:16px}
+  .panel{padding:12px}
+  .panel .pair .big{font-size:4.7vw;padding-inline:1px}
+  #sheet{padding-inline:12px}
+  .count{gap:6px}
+  .count output{font-size:1.05rem}
+  .count button{width:48px;height:48px}
+}
+.paidAmount{display:inline-block;max-width:100%;font-variant-numeric:tabular-nums}

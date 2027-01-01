@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v52';
+const VERSION = 'v53';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -59,7 +59,7 @@ function render() {
   $('#count').textContent = n + 'つ';
   decorate();
   document.querySelectorAll('nav button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  $('#main').replaceChildren(...({ list: viewList, scan: viewScan, history: viewHistory })[tab]());
+  $('#main').replaceChildren(...({ list: viewList, scan: viewScan, history: viewHistory })[tab]().filter(Boolean));
 }
 /** 上の帯に今月の花を飾る。最初の画面だけ広く見せる */
 let bloomed = 0;
@@ -255,7 +255,7 @@ function suggestions(input) {
   return box;
 }
 
-function planSummary(items) {
+function planSummary(items, deadlines) {
   const priced = items.filter(i => i.price !== null);
   const notes = [];
   if (priced.length < items.length) notes.push('値段なし ' + (items.length - priced.length) + '品');
@@ -265,7 +265,8 @@ function planSummary(items) {
   return h('section', { className: 'plan', role: 'status' },
     h('strong', {}, '予定額 ' + (priced.length ? yen(total) : '未定')),
     h('span', { id: 'basket-count' }, basketCount(items)),
-    notes.length && h('small', {}, notes.join('・')));
+    notes.length > 0 && h('small', {}, notes.join('・')),
+    h('div', { id: 'deadlines', hidden: !deadlines.length }, deadlines.join(' ／ ')));
 }
 function basketCount(items) {
   return 'カゴ ' + items.filter(i => i.inCart).length + ' / ' + items.length + '品';
@@ -296,9 +297,11 @@ function viewList() {
     byAisle = value;
     refresh();
   } }, label);
-  const refresh = () => panel.replaceChildren(planSummary(items),
-    h('div', { className: 'alert', id: 'deadlines', hidden: !deadlines().length }, deadlines().join(' ／ ')),
-    h('div', { className: 'chips' }, order('期限順', false), order('売り場別', true)), groupedItems(items));
+  const refresh = () => panel.replaceChildren(planSummary(items, deadlines()),
+    h('div', { className: 'sortBar' },
+      h('strong', {}, items.length + '品'),
+      h('div', { className: 'chips', role: 'group', ariaLabel: '並べ方' },
+        order('期限順', false), order('売り場別', true))), groupedItems(items));
   panel.addEventListener('basketchange', () => {
     panel.querySelector('#basket-count').textContent = basketCount(items);
     const notice = panel.querySelector('#deadlines');
@@ -307,25 +310,45 @@ function viewList() {
   });
   if (items.length) refresh();
 
-  const input = h('input', { placeholder: '買いたいもの', ariaLabel: '買いたいもの', enterKeyHint: 'done', autocomplete: 'off', maxLength: 100 });
+  const input = h('input', { placeholder: '商品名', ariaLabel: '買いたいもの', enterKeyHint: 'done', autocomplete: 'off', maxLength: 100 });
   const add = e => {
     e.preventDefault();
     const name = input.value.trim();
     if (!name) return input.focus();
     if (addItem({ name, store: storeFilter })) { render(); $('#main .add input').focus(); toast(`「${name}」を入れました`); }
   };
-  const chip = (label, v) => h('button', { 'aria-pressed': String(storeFilter === v), onclick: () => { storeFilter = v; render(); } }, label);
-
+  const chip = (label, v) => h('button', { 'aria-pressed': String(storeFilter === v), onclick: () => {
+    storeFilter = v; render();
+  } }, label);
+  const shops = h('div', { className: 'chips shops', role: 'group', ariaLabel: 'お店で絞り込む' },
+    chip('ぜんぶ', ''), names.map(n => chip(n, n)));
+  if (storeFilter) requestAnimationFrame(() => {
+    const active = shops.querySelector('[aria-pressed=true]');
+    if (shops.isConnected && active) shops.scrollLeft = active.offsetLeft - (shops.clientWidth - active.offsetWidth) / 2;
+  });
+  const photo = h('button', { type: 'button', className: 'addpic', ariaLabel: '商品の写真から入れる',
+    onclick: () => newItem(input.value.trim()) }, icon('camera'), all.length ? '写真' : '商品の写真から入れる');
   return [viewSwitch(),
-    h('form', { className: 'add', onsubmit: add }, input, h('button', {}, '入れる')),
+    h('form', { className: 'add quick', onsubmit: add }, input, h('button', {}, '入れる'), all.length > 0 && photo),
     suggestions(input),
-    h('button', { className: 'addpic', onclick: () => newItem(input.value.trim()) }, '商品の写真から入れる'),
-    names.length ? h('div', { className: 'chips' }, chip('ぜんぶ', ''), names.map(n => chip(n, n))) : '',
+    all.length ? '' : photo,
+    names.length > 0 && shops,
     items.length ? panel
       : empty('bag', '買うものはまだありません。上に書くか、「写真で入れる」から入れてください。'),
   ];
 }
 /** 決まった絵だけに使う（読み取った文字は絶対に渡さない） */
+const paths = {
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+  basket: 'M2 9h20l-3 11H5z M7 9l3-6 M17 9l-3-6 M10 13v3 M14 13v3',
+  check: 'M4 12l5 5L20 6',
+  list: 'M3 6l2 2 3-4 M11 6h10 M3 16l2 2 3-4 M11 16h10',
+  calendar: 'M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M8 15h2 M14 15h2',
+  money: 'M3 20h18 M6 16v-5 M12 16V4 M18 16V8'
+};
+function icon(key) {
+  return svg('<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="' + paths[key] + '"/></svg>');
+}
 function svg(markup) {
   const t = document.createElement('template');
   t.innerHTML = markup;
@@ -394,7 +417,7 @@ function itemRow(i, book) {
       i.price === null && i.qty > 1 && h('span', { className: 'sub' }, i.qty + '個'),
       i.store && h('span', { className: 'sub' }, i.store),
       priceHint(i, book),
-      last && h('span', { className: 'last' }, `${S.priceKey(last) === S.priceKey(i) ? '前回' : '参考'} ${jpDate(last.date)}：${[last.store || 'お店の記録なし', paid(last)].filter(Boolean).join(' ')}`,
+      last && h('span', { className: 'last' }, `${S.priceKey(last) === S.priceKey(i) ? '前回' : '参考'} ${jpDate(last.date)}：${last.store || 'お店の記録なし'} `, h('span', { className: 'paidAmount' }, paid(last)),
         S.norm(last.name) !== S.norm(i.name) && h('span', { className: 'sub' }, `（${last.name}）`))),
     h('div', { className: 'ticketActions' },
       h('button', { className: 'basket', ariaLabel: i.name + 'をカゴに入れる', 'aria-pressed': String(i.inCart), onclick: e => {
@@ -402,9 +425,9 @@ function itemRow(i, book) {
         if (!persist()) { i.inCart = !i.inCart; return; }
         const button = e.currentTarget;
         button.setAttribute('aria-pressed', String(i.inCart));
-        button.textContent = i.inCart ? '✓ カゴ内' : 'カゴへ';
+        button.replaceChildren(icon(i.inCart ? 'check' : 'basket'), i.inCart ? 'カゴ内' : 'カゴへ');
         button.dispatchEvent(new Event('basketchange', { bubbles: true }));
-      } }, i.inCart ? '✓ カゴ内' : 'カゴへ'),
+      } }, icon(i.inCart ? 'check' : 'basket'), i.inCart ? 'カゴ内' : 'カゴへ'),
       h('button', { className: 'done', ariaLabel: i.name + 'を買った', onclick: () => buySheet(i) }, '買った')));
 }
 function buySheet(i) {
@@ -754,14 +777,14 @@ function viewScan() {
     } });
     const cam = pick('ad', 'environment'), lib = pick('ad'), rcam = pick('receipt', 'environment'), rlib = pick('receipt');
     return [
-      h('p', { className: 'sub' }, '「写真から選ぶ」で複数枚を選べます。チラシとレシートは別々に選び、1枚ずつ確認してください。'),
+      h('p', { className: 'scanIntro' }, '写真は複数選べます。チラシとレシートは別々に選んでください。'),
       S.getApiKey() && h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: lightScan, onchange: e => lightScan = e.target.checked }),
         h('span', {}, '小さい画像で読み取る', h('span', { className: 'sub' }, 'AIへの送信量を抑えます。細かい文字は読みにくくなることがあります。'))),
-      h('section', { className: 'panel ad' }, h('div', { className: 'lead' }, svg(art.flyer), h('h2', {}, '広告から、ほしいものを入れる')),
+      h('section', { className: 'panel ad' }, h('div', { className: 'lead' }, svg(art.flyer), h('h2', {}, 'チラシから商品を選ぶ')),
         h('div', { className: 'pair' }, h('button', { className: 'big main', onclick: () => cam.click() }, 'チラシを撮る'),
           h('button', { className: 'big', onclick: () => lib.click() }, '写真から選ぶ')),
         S.data.ads.length ? h('button', { className: 'big kept', onclick: adList }, `撮ったチラシを見る（${S.data.ads.length}枚）`) : ''),
-      h('section', { className: 'panel' }, h('div', { className: 'lead' }, svg(art.receipt), h('h2', {}, 'レシートから、買ったものを残す')),
+      h('section', { className: 'panel' }, h('div', { className: 'lead' }, svg(art.receipt), h('h2', {}, 'レシートで支出を記録')),
         h('div', { className: 'pair' }, h('button', { className: 'big main', onclick: () => rcam.click() }, 'レシートを撮る'),
           h('button', { className: 'big', onclick: () => rlib.click() }, '写真から選ぶ'))),
       h('details', {}, h('summary', {}, 'うまく撮るこつ'),
@@ -1012,7 +1035,7 @@ async function receiptSheet(r) {
 
 // ---------- カレンダー ----------
 function viewSwitch() {
-  const b = (label, v) => h('button', { 'aria-pressed': String(calendar === v), onclick: () => { calendar = v; calMonth = calDay = ''; render(); } }, label);
+  const b = (label, v) => h('button', { 'aria-pressed': String(calendar === v), onclick: () => { calendar = v; calMonth = calDay = ''; render(); } }, icon(v === 'money' ? 'money' : v ? 'calendar' : 'list'), label);
   return h('div', { className: 'switch', role: 'group', ariaLabel: '見かた' }, b('リスト', false), b('カレンダー', true), tab === 'history' && b('家計簿', 'money'));
 }
 /** その日に関係するもの。売り出しは期間中の毎日、片方の日付しかなければその日だけ */
@@ -1234,7 +1257,7 @@ function viewHistory() {
   };
   fill();
   const n = S.data.receipts.length;
-  const modes = h('div', { className: 'chips' });
+  const modes = h('div', { className: 'chips historyModes', role: 'group', ariaLabel: '履歴の見かた' });
   const mode = (text, value) => h('button', { 'aria-pressed': String(showBook === value), onclick: () => {
     showBook = value;
     for (const [i, button] of [...modes.children].entries()) button.setAttribute('aria-pressed', String(Boolean(i) === value));
