@@ -101,7 +101,8 @@ export async function importBackup(file) {
   const d = JSON.parse(await file.slice(pos, pos += Number(size)).text());
   if (d.app !== 'okaimono' || !Array.isArray(d.photos)) throw new Error('not a backup');
   if (pos + d.photos.reduce((n, p) => n + p.size, 0) !== file.size) throw new Error('truncated');
-  if (d.version !== 2 || !['items', 'history', 'receipts', 'ads'].every(k => Array.isArray(d[k])))
+  // ads はチラシ一覧ができる前の控えにはない。あるのに形がおかしいときだけ断る
+  if (d.version !== 2 || !['items', 'history', 'receipts'].every(k => Array.isArray(d[k])) || (d.ads !== undefined && !Array.isArray(d.ads)))
     throw new Error('invalid backup');
   const next = cleanAll(d);
   const ids = new Map();
@@ -230,15 +231,19 @@ export function hasReceipt(date, total) {
   const amount = toPrice(total);
   return amount !== null && data.receipts.some(r => r.date === date && r.total === amount);
 }
-export const compatibleStore = (a, b) => !norm(a.store) || !norm(b.store) || norm(a.store) === norm(b.store);
+/** 同じお店とみなせるか。「イオン」と「イオン 新宿店」は同じ、「ライフ 新宿店」と「ライフ 渋谷店」は別 */
+export function compatibleStore(a, b) {
+  const [x, y] = [norm(a.store), norm(b.store)];
+  return !x || !y || x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)));
+}
 
-// 同じ店の記録を優先し、候補が複数あるときは上書きしない。
+// お店の名前が同じもの、支店名だけちがうもの、お店の記録がないものの順にさがす。ちがうお店の候補が残るときは上書きしない。
 export function purchaseIndex(history, rec) {
   const matches = history.filter(r => !r.receipt && r.date === rec.date &&
     sameName(r, rec) && compatibleStore(r, rec));
-  const exact = matches.filter(r => norm(r.store) === norm(rec.store));
-  const choices = exact.length ? exact : matches;
-  return choices.length === 1 ? history.indexOf(choices[0]) : -1;
+  const choices = [matches.filter(r => norm(r.store) === norm(rec.store)), matches.filter(r => norm(r.store)), matches].find(x => x.length) || [];
+  if (new Set(choices.map(r => norm(r.store))).size !== 1) return -1;
+  return history.indexOf(choices.find(r => r.price === rec.price) || choices[0]);
 }
 
 // 家計簿の費目とは別に、売り場は商品ごとに変更できる。
@@ -258,12 +263,31 @@ export function aisleOf(item) {
   return aisles.find(([, pattern]) => pattern.test(norm(item.name)))?.[0] || 'その他';
 }
 
-// 容量の小数点を残して比較する。商品名とメモが異なるものはまとめない。
-export const priceName = value => norm(value).replace(/(\d+(?:\.\d+)?)\s*(kg|l)(?![a-z])/g,
+// 容量の小数点を残して比較する。
+export const priceName = value => norm(value).replace(/(\d+(?:\.\d+)?)\s*(kg|l)(?![a-wyz])/g,
   (_, amount, unit) => Math.round(Number(amount) * 1e6) / 1000 + (unit === 'kg' ? 'g' : 'ml'));
-export function priceKey(item) {
-  const name = priceName(item.name), detail = priceName(item.detail);
-  return JSON.stringify([name, detail === name ? '' : detail, item.tax || '']);
+const SIZE_TEXT = /[×*x]?(\d+(?:\.\d+)?)(g|ml|個|枚|本|袋|缶|箱|切れ?|玉|錠|包|組|ろーる|ぱっく|こ(?![ぁ-んー])|入)(?![a-wyz])(?:入り?|切り?|り)?/g;
+const UNIT_NAMES = { 切: '切れ', ろーる: 'ロール', ぱっく: 'パック', こ: '個', 入: '個' };
+const sizeText = v => priceName((v || '').normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1'));
+/** 名前から容量を除いたもの。「牛乳 900ml」も「牛乳」も同じ */
+export const baseName = r => sizeText(r.name).replace(SIZE_TEXT, '').replace(/[()[\]]/g, '') || priceName(r.name);
+/** 名前かメモに書かれた容量。例: 900ml、350ml・6本。なければ空 */
+export function sizeOf(r) {
+  const found = [...`${sizeText(r.name)}|${sizeText(r.detail)}`.matchAll(SIZE_TEXT)].map(([, n, unit]) => [Number(n), UNIT_NAMES[unit] || unit]);
+  return [...new Set(found.filter(([n, unit]) => n !== 1 || /^(g|ml)$/.test(unit)).map(x => x.join('')))].sort().join('・');
+}
+/**
+ * 底値をくらべる単位。商品名・容量・税区分が同じならまとめる。
+ * メモにはレシートごとに印字のちがう商品名が入るので、容量だけを見る。
+ */
+export const priceKey = item => JSON.stringify([baseName(item), sizeOf(item), item.tax || '']);
+/** 底値帳から同じ商品をさがす。同じ容量がなければ、どちらかの容量が書かれていないものを参考（rough）として返す */
+export function findPrice(book, item) {
+  const same = book.get(priceKey(item));
+  if (same) return { ...same, rough: false };
+  const base = baseName(item), size = sizeOf(item);
+  const near = [...book.values()].filter(g => g.base === base && g.tax === (item.tax || '') && (!size || !g.size)).sort((a, b) => a.low.price - b.low.price)[0];
+  return near && { ...near, rough: true };
 }
 
 // 1件につき1個の値段を1回集計。直近・同額の最安値は新しい記録を優先。
@@ -272,7 +296,7 @@ export function priceBook(records = purchases()) {
   for (const r of records) {
     if (r.price === null) continue;
     const key = priceKey(r);
-    if (!groups.has(key)) groups.set(key, { last: r, low: r, sum: 0, count: 0, stores: new Map() });
+    if (!groups.has(key)) groups.set(key, { base: baseName(r), size: sizeOf(r), tax: r.tax, last: r, low: r, sum: 0, count: 0, stores: new Map() });
     const g = groups.get(key);
     g.sum += r.price;
     g.count++;

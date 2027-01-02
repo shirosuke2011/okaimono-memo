@@ -4,7 +4,7 @@ import { bouquet, flower } from './flowers.js';
 import { readAd, readReceipt, readProduct, AiError, MODEL_NAME } from './ai.js';
 
 /** sw.js の CACHE の番号とそろえる */
-const VERSION = 'v53';
+const VERSION = 'v54';
 
 const $ = s => document.querySelector(s);
 /** 要素を作る。文字は必ずテキストとして入れる（広告の文字がHTMLとして動かないように） */
@@ -362,17 +362,20 @@ const art = {
 const empty = (pic, msg) => h('div', { className: 'empty' }, svg(pic === 'bag' ? flower(Number(S.today().slice(5, 7))) : art[pic]), h('p', {}, msg));
 function priceGroups(item, book) {
   const taxes = item.price === null ? ['in', 'ex', ''] : [item.tax];
-  return taxes.map(tax => book.get(S.priceKey({ ...item, tax }))).filter(Boolean);
+  return taxes.map(tax => S.findPrice(book, { ...item, tax })).filter(Boolean);
 }
+const sizeNote = g => g.rough ? `（${g.size || '容量の記録なし'}）` : '';
 function priceHint(item, book) {
   if (item.price === null) {
     const groups = priceGroups(item, book);
-    return groups.length > 0 && h('span', { className: 'priceHint' }, '過去最安 ',
-      groups.map(g => (TAX[g.last.tax] || '税不明・参考') + ' ' + yen(g.low.price)).join(' ／ '));
+    return groups.length > 0 && h('span', { className: 'priceHint' }, groups.some(g => g.rough) ? '参考最安 ' : '過去最安 ',
+      groups.map(g => (TAX[g.tax] || '税不明・参考') + ' ' + yen(g.low.price) + sizeNote(g)).join(' ／ '));
   }
-  const group = book.get(S.priceKey(item));
+  const [group] = priceGroups(item, book);
   if (!group) return '';
   const low = group.low.price;
+  // 容量が分からないものとは、高い・安いを言い切らない
+  if (group.rough) return h('span', { className: 'priceHint' }, '参考最安 ' + yen(low) + sizeNote(group));
   const delta = item.price - low;
   const label = !item.tax ? '参考最安 ' + yen(low) + '（税不明）'
     : delta < 0 ? '過去最安より' + yen(-delta) + '安い'
@@ -380,17 +383,18 @@ function priceHint(item, book) {
   return h('span', { className: 'priceHint' }, label);
 }
 function priceCard(group) {
-  const { last, low, count, sum, stores } = group;
+  const { last, low, count, sum, stores, size } = group;
+  const where = r => [jpDate(r.date), r.detail].filter(Boolean).join('　');
   const shops = [...stores.values()].sort((a, b) => a.price - b.price);
   return h('section', { className: 'priceCard' },
-    h('span', { className: 'sub' }, [last.detail, TAX[last.tax] || '税不明・参考', count + '件'].filter(Boolean).join(' ／ ')),
+    h('span', { className: 'sub' }, [size, TAX[last.tax] || '税不明・参考', count + '件'].filter(Boolean).join(' ／ ')),
     h('strong', {}, '最安 ' + yen(low.price)),
-    h('span', { className: 'sub' }, (low.store || 'お店の記録なし') + '　' + jpDate(low.date)),
+    h('span', { className: 'sub' }, (low.store || 'お店の記録なし') + '　' + where(low)),
     h('div', { className: 'priceStats' }, h('span', {}, '平均 ' + yen(Math.round(sum / count))), h('span', {}, '直近 ' + yen(last.price))),
     shops.length > 0 && h('details', {}, h('summary', {}, 'お店別の最安値'),
-      shops.map(r => h('div', { className: 'shopLow' }, h('span', {}, r.store, h('small', { className: 'sub' }, jpDate(r.date))), h('b', {}, yen(r.price))))));
+      shops.map(r => h('div', { className: 'shopLow' }, h('span', {}, r.store, h('small', { className: 'sub' }, where(r))), h('b', {}, yen(r.price))))));
 }
-const priceNote = () => h('p', { className: 'sub' }, '1個あたりの記録。商品名・メモ・税区分ごとに集計します。容量が未記入の場合は大きさをご確認ください。');
+const priceNote = () => h('p', { className: 'sub' }, '1個あたりの記録。商品名・容量・税区分が同じものをまとめます。メーカーのちがうものや、容量の書かれていないものも入ることがあります。');
 function livePrice(name, detail, price) {
   const book = S.priceBook(), box = h('div');
   const update = () => {
@@ -654,7 +658,7 @@ async function runAi(my) {
       const out = await readReceipt(image, S.getApiKey());
       const r = S.cleanReceipt(out);
       my.found = out.items.map(x => S.clean(x)).filter(x => x.name);
-      my.clear = null;
+      my.clear = null; my.chosen = null;
       my.picked = new Set(my.found);
       my.read = { store: r.store, date: r.date > S.today() ? '' : r.date, total: r.total, text: r.text };
       my.msg = my.found.length ? '' : '商品を読み取れませんでした。レシートの写真だけを残すこともできます。';
@@ -922,14 +926,17 @@ function viewReceiptCheck(my, shot, cancel) {
   const box = (set, x, ...body) => h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x), onchange: e => {
     if (e.target.checked) set.add(x); else set.delete(x);
     if (set === picked) { balance(); syncClear(); }
+    else my.chosen.set(x, e.target.checked);
   } }), h('span', {}, body));
   const clearRows = h('div');
   const matches = i => found.some(x => picked.has(x) && S.sameName(x, i));
-  my.clear ||= new Set(S.data.items.filter(i => matches(i) && S.compatibleStore(i, read)));
+  // chosen=自分で付けた・外した印。ほかの欄を直しても、こちらを優先する
+  my.clear ||= new Set(); my.chosen ||= new Map();
   const syncClear = () => {
     const related = S.data.items.filter(i => found.some(x => S.sameName(x, i) || S.similarName(x, i)));
-    for (const i of my.clear) {
-      if (!matches(i) || !S.compatibleStore(i, { store: store.input.value })) my.clear.delete(i);
+    my.clear.clear();
+    for (const i of related) {
+      if (my.chosen.get(i) ?? (matches(i) && S.compatibleStore(i, { store: store.input.value }))) my.clear.add(i);
     }
     clearRows.replaceChildren();
     if (related.length) clearRows.append(h('h2', { className: 'gap' }, '「買うもの」から消すもの'),
@@ -1002,7 +1009,7 @@ async function saveReceipt(my, info, list, clear) {
   let history = [...D.history];
   for (const x of list) {
     // 「買うもの」から消す商品の、元のチラシを買った記録に引きつぐ
-    const from = [...clear].find(i => S.sameName(i, x) && S.compatibleStore(i, x)) || {};
+    const same = [...clear].filter(i => S.sameName(i, x)), from = same.find(i => S.compatibleStore(i, x)) || same[0] || {};
     const rec = S.clean({ ...x, id: '', receipt: receipt.id, photo: from.photo, pic: from.pic, ad: from.ad, pick: from.pick });
     rec.kind ||= S.kindBefore(rec);
     // お店で「買った」を押した分は、二重にせずレシートの内容で書きかえる
@@ -1268,7 +1275,7 @@ function viewHistory() {
 }
 function historySheet(name) {
   const list = S.purchases().filter(r => S.priceName(r.name) === S.priceName(name));
-  const prices = [...S.priceBook(list).values()];
+  const keys = new Set(list.map(S.priceKey)), prices = [...S.priceBook()].filter(([key]) => keys.has(key)).map(([, g]) => g);
   sheet(h('h2', {}, name),
     h('button', { className: 'big main', onclick: () => {
       const l = list[0];
